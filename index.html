@@ -139,8 +139,8 @@
 
 </div>
 <script type="module">
-  import { mountLanguageSwitcher } from 'src/ui/languageSwitcher.js';
-  import { mountVariantMenu } from 'src/ui/variantMenu.js';
+  import { mountLanguageSwitcher } from './src/ui/languageSwitcher.js';
+  import { mountVariantMenu } from './src/ui/variantMenu.js';
   mountLanguageSwitcher(document.querySelector('[data-lang-switcher]'), { currentLang: 'en', currentPage: 'index.html' });
   mountVariantMenu(document.querySelector('[data-variant-menu]'), { lang: 'en', currentPage: 'index.html' });
 </script>

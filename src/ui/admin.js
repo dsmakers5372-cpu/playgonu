@@ -71,6 +71,7 @@ for (const b of document.querySelectorAll('[data-tab]')) {
   b.addEventListener('click', async () => {
     showView(b.dataset.tab);
     if (b.dataset.tab === 'posts') await loadPosts();
+    else if (b.dataset.tab === 'plays') await loadPlays();
     else await loadVideos();
   });
 }
@@ -186,6 +187,86 @@ $('[data-delete]').addEventListener('click', async () => {
   showView('posts');
   await loadPosts();
 });
+
+// ---- Gomoku play counters ------------------------------------------------------------
+const PLAY_LEVELS = [['easy', '쉬움'], ['normal', '보통'], ['hard', '어려움'], ['master', '마스터'], ['pro', '프로'], ['champion', '챔피언 (RAPFI)'], ['local', '2인 로컬']];
+const PLAY_LANGS = { ko: '한국어', en: '영어', es: '스페인어', ja: '일본어', zh: '중국어' };
+
+function sumRows(rows, test) {
+  let n = 0;
+  for (const r of rows) if (test(r)) n += r.n;
+  return n;
+}
+
+function cell(tr, text) {
+  const td = document.createElement('td');
+  td.textContent = String(text);
+  tr.append(td);
+}
+
+async function loadPlays() {
+  const msg = $('[data-plays-msg]');
+  msg.textContent = '';
+  let data;
+  try {
+    data = await api(`/gomoku-plays?days=${encodeURIComponent($('[data-plays-days]').value)}`);
+  } catch (err) {
+    say(msg, err.message);
+    return;
+  }
+  const rows = data.rows;
+  const body = $('[data-plays-levels]');
+  body.replaceChildren();
+  for (const [level, name] of PLAY_LEVELS) {
+    const at = (event) => sumRows(rows, (r) => r.level === level && r.event === event);
+    const started = at('start');
+    const win = at('win');
+    const loss = at('loss');
+    const draw = at('draw');
+    const tr = document.createElement('tr');
+    cell(tr, name);
+    cell(tr, started);
+    cell(tr, win);
+    cell(tr, loss);
+    cell(tr, draw);
+    cell(tr, started ? `${Math.round(((win + loss + draw) / started) * 100)}%` : '-');
+    body.append(tr);
+  }
+  const total = sumRows(rows, (r) => r.event === 'start');
+  const ai = sumRows(rows, (r) => r.event === 'start' && r.level !== 'local');
+  const totalRow = document.createElement('tr');
+  totalRow.style.fontWeight = '700';
+  cell(totalRow, '합계');
+  cell(totalRow, total);
+  cell(totalRow, sumRows(rows, (r) => r.event === 'win'));
+  cell(totalRow, sumRows(rows, (r) => r.event === 'loss'));
+  cell(totalRow, sumRows(rows, (r) => r.event === 'draw'));
+  cell(totalRow, '');
+  body.append(totalRow);
+
+  $('[data-plays-champion]').textContent = `챔피언 선택: 소개 창을 연 횟수 ${sumRows(rows, (r) => r.event === 'intro')} · "게임하기"를 누른 횟수 ${sumRows(rows, (r) => r.event === 'play')}`;
+  const split = (label, items, key) => `${label}: ${items.map(([v, name]) => `${name} ${sumRows(rows, (r) => r.event === 'start' && r[key] === v)}`).join(' · ')}`;
+  $('[data-plays-split]').textContent = [
+    split('언어별 시작', Object.entries(PLAY_LANGS), 'lang'),
+    split('위치', [['site', '사이트'], ['embed', '퍼가기']], 'src'),
+    split('룰', [['freestyle', '자유룰'], ['renju', '렌주룰']], 'ruleset'),
+  ].join('  /  ');
+
+  const dayBody = $('[data-plays-days-rows]');
+  dayBody.replaceChildren();
+  const days = [...new Set(rows.map((r) => r.day))].sort().reverse();
+  for (const day of days) {
+    const tr = document.createElement('tr');
+    cell(tr, day);
+    cell(tr, sumRows(rows, (r) => r.day === day && r.event === 'start'));
+    cell(tr, sumRows(rows, (r) => r.day === day && r.event === 'start' && r.level !== 'local'));
+    cell(tr, sumRows(rows, (r) => r.day === day && r.event === 'start' && r.level === 'champion'));
+    dayBody.append(tr);
+  }
+  if (!days.length) say(msg, `아직 집계된 판이 없어요 (${data.since} 이후).`, true);
+  else if (ai === 0 && total > 0) say(msg, '2인 로컬 판만 집계됐어요.', true);
+}
+$('[data-plays-days]').addEventListener('change', loadPlays);
 
 // ---- videos ------------------------------------------------------------------------
 async function loadVideos() {

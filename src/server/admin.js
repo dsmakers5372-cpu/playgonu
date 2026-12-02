@@ -4,6 +4,7 @@
 import { isAdmin, secretsEqual, createSessionToken, sessionCookie, clearedCookie, tooManyAttempts, recordFailedAttempt, clearAttempts } from './auth.js';
 import { youtubeId } from './markdown.js';
 import { BLOG_LANGS } from './site.js';
+import { playSummary } from './playStats.js';
 
 const GAMES = ['cham', 'jul', 'daseotjul', 'palpal', 'bakwi', 'gomoku'];
 const VIDEO_LANGS = ['ko', 'en'];
@@ -175,6 +176,9 @@ export async function handleAdmin(request, env, url) {
     await env.DB.prepare('DELETE FROM videos WHERE game = ? AND lang = ? AND kind = ?').bind(v.game, v.lang, v.kind).run();
     return json({ ok: true });
   }
+
+  // ---- Gomoku play counters ----
+  if (path === '/gomoku-plays' && method === 'GET') return json(await playSummary(env, url.searchParams.get('days')));
 
   return json({ error: 'not found' }, 404);
 }

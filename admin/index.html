@@ -76,6 +76,7 @@
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected="true" data-tab="posts">블로그</button>
       <button role="tab" aria-selected="false" data-tab="videos">유튜브 영상</button>
+      <button role="tab" aria-selected="false" data-tab="plays">오목 이용</button>
     </div>
 
     <section class="panel" data-view="posts" style="margin-top:16px;">
@@ -131,6 +132,26 @@
       <table>
         <thead><tr><th></th><th>게임</th><th>언어</th><th>종류</th><th>유튜브 주소</th><th>제목</th><th>올린 날</th><th></th></tr></thead>
         <tbody data-video-rows></tbody>
+      </table>
+    </section>
+
+    <section class="panel" data-view="plays" hidden style="margin-top:16px;">
+      <div class="row">
+        <label>기간<select data-plays-days><option value="7">최근 7일</option><option value="30" selected>최근 30일</option><option value="90">최근 90일</option></select></label>
+        <p class="help grow" style="margin:0;align-self:flex-end;">
+          개인정보 없이 횟수만 모읍니다(날짜는 한국시간). <b>시작</b>은 첫 수를 둔 판, <b>끝</b>은 승패가 난 판이에요. 2인 로컬은 승패 구분 없이 &quot;승&quot;에 모읍니다.
+        </p>
+      </div>
+      <div class="msg" data-plays-msg></div>
+      <table>
+        <thead><tr><th>난이도</th><th>시작</th><th>유저 승</th><th>유저 패</th><th>무승부</th><th>끝난 비율</th></tr></thead>
+        <tbody data-plays-levels></tbody>
+      </table>
+      <p class="help" data-plays-champion style="margin:12px 0 0;"></p>
+      <p class="help" data-plays-split style="margin:6px 0 0;"></p>
+      <table style="margin-top:16px;">
+        <thead><tr><th>날짜</th><th>시작한 판</th><th>그중 AI 대국</th><th>그중 챔피언</th></tr></thead>
+        <tbody data-plays-days-rows></tbody>
       </table>
     </section>
   </div>

@@ -19,6 +19,7 @@ import { createGameStats, formatElapsed } from './gameStats.js';
 import { playPlaceSound } from './sound.js';
 import { saveRecord } from '../engine/gomokuRecord.js';
 import { createChampion, championSupported } from './gomokuChampion.js';
+import { reportPlay } from './playStats.js';
 
 const AI_MOVE_DELAY_MS = 450;
 
@@ -128,6 +129,24 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
     if (championOption) championOption.remove();
   }
   let aiToken = 0;
+  let startReportedFor = null;
+  let finishReportedFor = null;
+  const playInfo = () => ({
+    level: aiEnabled && aiDifficultySelect ? aiDifficultySelect.value : 'local',
+    ruleset: game.ruleset,
+    lang,
+  });
+  function reportStart() {
+    if (startReportedFor === gameId) return;
+    startReportedFor = gameId;
+    reportPlay('start', playInfo());
+  }
+  function reportFinish() {
+    if (finishReportedFor === gameId) return;
+    finishReportedFor = gameId;
+    const outcome = game.winner === 'draw' ? 'draw' : aiEnabled && game.winner === aiPlayer ? 'loss' : 'win';
+    reportPlay(outcome, playInfo());
+  }
   let lastDifficulty = aiDifficultySelect ? aiDifficultySelect.value : 'normal';
 
   let game = createInitialState({ ruleset: rulesetSelect ? rulesetSelect.value : RULESETS.FREESTYLE });
@@ -169,6 +188,7 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
     history.push(game);
     game = move(game, null, to);
     moveLog.push(to);
+    reportStart();
     stats.recordMove();
     playPlaceSound();
     renderBoard();
@@ -181,6 +201,7 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
     history.push(game);
     game = move(game, null, to);
     moveLog.push(to);
+    reportStart();
     stats.recordMove();
     playPlaceSound();
     renderBoard();
@@ -344,6 +365,7 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
 
   function showWinBanner() {
     if (!game.winner) return;
+    reportFinish();
     saveFinishedGame();
     stats.stop();
     winMessage.textContent = statusText(lang, game);
@@ -418,8 +440,10 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
   });
   aiDifficultySelect.addEventListener('change', () => {
     if (champion && aiDifficultySelect.value === 'champion') {
+      reportPlay('intro', { level: 'champion', ruleset: game.ruleset, lang });
       champion.openIntro({
         onPlay: () => {
+          reportPlay('play', { level: 'champion', ruleset: rulesetSelect ? rulesetSelect.value : game.ruleset, lang });
           lastDifficulty = 'champion';
           enterChampionMode();
           newGame();

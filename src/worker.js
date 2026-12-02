@@ -14,6 +14,7 @@ import { Lobby } from './durable/Lobby.js';
 import { handleAdmin } from './server/admin.js';
 import { handleAccount } from './server/account.js';
 import { ensureSchema } from './server/schema.js';
+import { handlePlayStat } from './server/playStats.js';
 import { BLOG_LANGS, renderPost, renderIndex, injectIndexCards, gamePageFor, pickVideo, injectVideo, injectSitemap } from './server/site.js';
 
 export { GameRoom, Lobby };
@@ -125,6 +126,12 @@ async function route(request, env) {
     if (url.pathname === '/api/admin' || url.pathname.startsWith('/api/admin/')) {
       await ensureSchema(env);
       return handleAdmin(request, env, url);
+    }
+
+    // Anonymous Gomoku play counters (counts only).
+    if (url.pathname === '/api/stat') {
+      await ensureSchema(env);
+      return handlePlayStat(request, env, url);
     }
 
     // Optional player accounts (sign-up, sign-in, saved online record).
