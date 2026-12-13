@@ -2,5 +2,6 @@ User-agent: *
 Allow: /
 Disallow: /admin/
 Disallow: /account/
+Disallow: /_collab/
 
 Sitemap: https://playgonu.com/sitemap.xml

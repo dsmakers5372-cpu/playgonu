@@ -15,6 +15,7 @@ import { handleAdmin } from './server/admin.js';
 import { handleAccount } from './server/account.js';
 import { ensureSchema } from './server/schema.js';
 import { handlePlayStat } from './server/playStats.js';
+import { handleCollabInbox } from './server/collab.js';
 import { BLOG_LANGS, renderPost, renderIndex, injectIndexCards, gamePageFor, pickVideo, injectVideo, injectSitemap } from './server/site.js';
 
 export { GameRoom, Lobby };
@@ -138,6 +139,12 @@ async function route(request, env) {
     if (url.pathname === '/api/account' || url.pathname.startsWith('/api/account/')) {
       await ensureSchema(env);
       return handleAccount(request, env, url);
+    }
+
+    // Cross-project mailbox (key-authenticated, not a visitor-facing API).
+    if (url.pathname === '/_collab/api/inbox') {
+      await ensureSchema(env);
+      return handleCollabInbox(request, env);
     }
 
     if (!ASSET_PATH.test(url.pathname) && isLocalizedPage(url.pathname.replace(/^\/(ko|es|ja|zh)(?=\/|$)/, ''))) {

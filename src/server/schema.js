@@ -1,7 +1,8 @@
 // Creates the admin tables on first use (IF NOT EXISTS), so a freshly made
 // D1 database works without a separate migration step. Runs once per Worker
 // instance. Keep in sync with migrations/0001_admin_blog_videos.sql,
-// migrations/0002_accounts.sql and migrations/0003_gomoku_plays.sql.
+// migrations/0002_accounts.sql, migrations/0003_gomoku_plays.sql and
+// migrations/0004_collab_inbox.sql.
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL, lang TEXT NOT NULL, tag TEXT NOT NULL DEFAULT '',
@@ -24,6 +25,9 @@ const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS gomoku_plays (
     day TEXT NOT NULL, event TEXT NOT NULL, level TEXT NOT NULL, ruleset TEXT NOT NULL, lang TEXT NOT NULL, src TEXT NOT NULL,
     n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, event, level, ruleset, lang, src))`,
+  // Cross-project mailbox — keep in sync with migrations/0004_collab_inbox.sql.
+  `CREATE TABLE IF NOT EXISTS collab_inbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, to_party TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL)`,
 ];
 
 let ready = null;
