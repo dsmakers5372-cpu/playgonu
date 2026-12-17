@@ -1,5 +1,6 @@
 // Small client for the optional player accounts (/api/account/*), shared by
 // the account page, the online lobby and the in-game record table.
+import { apiUrl, authInit, isAppClient, setAuthToken } from '../net/serverConfig.js';
 
 let mePromise = null;
 
@@ -7,7 +8,7 @@ let mePromise = null;
 // the page; pass `fresh` after signing in or out.
 export function fetchMe(fresh = false) {
   if (!mePromise || fresh) {
-    mePromise = fetch('/api/account/me', { credentials: 'same-origin', cache: 'no-store' })
+    mePromise = fetch(apiUrl('/api/account/me'), { ...authInit(), cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { user: null }))
       .then((d) => d.user || null)
       .catch(() => null);
@@ -15,15 +16,22 @@ export function fetchMe(fresh = false) {
   return mePromise;
 }
 
+// In the app, sign-in answers carry a token (kept through setAuthToken)
+// instead of setting a cookie, and signing out just forgets it.
 export async function accountPost(path, body = {}) {
   try {
-    const res = await fetch(`/api/account${path}`, {
+    const init = authInit();
+    const res = await fetch(apiUrl(`/api/account${path}`), {
       method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      credentials: init.credentials,
+      headers: { 'Content-Type': 'application/json', ...init.headers },
+      body: JSON.stringify(isAppClient() ? { ...body, client: 'app' } : body),
     });
     const data = await res.json().catch(() => ({}));
+    if (isAppClient()) {
+      if (data.token) setAuthToken(data.token);
+      if (res.ok && (path === '/logout' || path === '/delete')) setAuthToken(null);
+    }
     if (data.user !== undefined) mePromise = Promise.resolve(data.user);
     return res.ok ? data : { error: data.error || 'network' };
   } catch {

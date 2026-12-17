@@ -11,8 +11,11 @@ import * as gomokuAI from '../engine/gomokuAI.js';
 import { getVirtualPlayer, VIRTUAL_PLAYERS } from './virtualPlayers.js';
 import { botChatReply, botGameOverLine, isKorean } from './botChat.js';
 import { chatAllowed } from './chatLimit.js';
-import { sessionUser, addResult } from '../server/users.js';
+import { sessionUser, userFromToken, addResult } from '../server/users.js';
 import { ensureSchema } from '../server/schema.js';
+import { appVersionOk } from '../server/appAccess.js';
+import { isPhraseId, phraseText } from '../i18n/chatPhrases.js';
+import { displayName } from '../shared/nameFilter.js';
 
 const ENGINES = { cham: chamgonu, gomoku };
 const AI = { cham: chamgonuAI, gomoku: gomokuAI };
@@ -88,10 +91,18 @@ export class GameRoom {
       await ensureSchema(this.env);
       uid = (await sessionUser(request, this.env))?.id ?? null;
     } catch { /* no account data — play on as a guest */ }
+    // The Android app connects with ?client=app&v=<app version>.
+    const params = new URL(request.url).searchParams;
+    const isApp = params.get('client') === 'app';
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();
-    this.attach(server, uid);
+    if (isApp && !appVersionOk(params.get('v'))) {
+      this.send(server, { type: 'error', code: 'update-required', message: 'Please update the app' });
+      server.close(1008, 'update required');
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    this.attach(server, uid, isApp);
     await this.state.storage.setAlarm(Date.now() + ROOM_IDLE_LIMIT_MS);
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -105,9 +116,10 @@ export class GameRoom {
     if (this.room) await this.setLobbyListing(false);
   }
 
-  attach(ws, uid = null) {
+  attach(ws, uid = null, isApp = false) {
     const connId = crypto.randomUUID();
     if (uid) this.accountOf = { ...this.accountOf, [connId]: uid };
+    if (isApp) (this.appConns ??= new Set()).add(connId);
     ws.addEventListener('message', (evt) => this.onMessage(ws, connId, evt));
     ws.addEventListener('close', () => this.onClose(ws));
     ws.addEventListener('error', () => this.onClose(ws));
@@ -143,9 +155,15 @@ export class GameRoom {
   }
 
   async handleJoin(ws, connId, msg) {
-    const name = String(msg.name || 'Player').slice(0, 24);
+    // Names are shown to other players (and in the app): anything rude, a
+    // link, contact details or over 20 characters becomes "Player1234".
+    const name = displayName(String(msg.name || 'Player').slice(0, 100));
     const roomId = String(msg.roomId || '').slice(0, 64);
     if (!roomId) return this.send(ws, { type: 'error', message: 'Missing room id' });
+    // The app can't send the sign-in cookie, so its session token comes here.
+    // Not awaited: seating must not wait on the database (a second join would
+    // overtake this one); the account is only needed once the game ends.
+    if (msg.token && !this.accountOf?.[connId]) this.linkAccount(connId, String(msg.token));
 
     if (!this.room && roomId.startsWith('vpm-')) {
       this.createWatchRoom(roomId, msg);
@@ -191,10 +209,11 @@ export class GameRoom {
         ws.close(1000, 'spectating disabled');
         return;
       }
+      this.noteAppJoin(connId);
       this.sockets.set(ws, { id: connId, role: 'spectator', name });
       this.room.spectatorCount++;
       const players = this.room.players.map((p) => ({ name: p.name, color: p.color }));
-      this.send(ws, { type: 'joined', role: 'spectator', room: this.publicRoomView(), engineState: this.room.engineState, players });
+      this.send(ws, { type: 'joined', role: 'spectator', room: this.publicRoomView(), engineState: this.room.engineState, players, yourName: name });
       if (this.room.aiVsAi) this.triggerBotMoves();
       return;
     }
@@ -206,6 +225,7 @@ export class GameRoom {
     const color = this.room.players.length === 0
       ? (this.room.vsBot ? PLAYERS.A : PLAYERS.B)
       : opponent(this.room.players[0].color);
+    this.noteAppJoin(connId);
     this.room.players.push({ id: connId, name, color });
     this.sockets.set(ws, { id: connId, role: 'player', color, name });
 
@@ -219,7 +239,7 @@ export class GameRoom {
     // the client could rely on instead — it'd be read after this 'joined'
     // message already triggered the match).
     const other = this.room.players.find((p) => p.id !== connId);
-    this.send(ws, { type: 'joined', role: 'player', color, room: this.publicRoomView(), engineState: this.room.engineState, opponentName: other ? other.name : null, vsBot: !!this.room.vsBot });
+    this.send(ws, { type: 'joined', role: 'player', color, room: this.publicRoomView(), engineState: this.room.engineState, opponentName: other ? other.name : null, vsBot: !!this.room.vsBot, yourName: name });
     if (this.room.vsBot) {
       // The human is the only real socket in the room — send them the
       // "opponent joined" notice directly instead of broadcast-excluding
@@ -346,11 +366,36 @@ export class GameRoom {
     this.triggerBotMoves();
   }
 
+  async linkAccount(connId, token) {
+    try {
+      const user = await userFromToken(token, this.env);
+      if (user && [...this.sockets.values()].some((c) => c.id === connId)) this.accountOf = { ...this.accountOf, [connId]: user.id };
+    } catch { /* no account data — play on as a guest */ }
+  }
+
+  // Once an Android-app player or spectator is in the room, its chat is the
+  // fixed phrases only — for everyone, for the rest of the room's life — so
+  // the app never shows typed text (Google Play's user-chat rules).
+  noteAppJoin(connId) {
+    if (!this.appConns?.has(connId) || this.room.phraseOnly) return;
+    this.room.phraseOnly = true;
+    this.broadcast({ type: 'chat-mode', mode: 'phrases' });
+  }
+
+  // A chat line: { phraseId, text } for a fixed phrase (text in English for
+  // clients that don't know the id), { text } for typed text.
+  chatMessage(from, { phraseId, text }) {
+    return phraseId
+      ? { type: 'chat', from, phraseId, text: phraseText(phraseId, 'en'), ts: Date.now() }
+      : { type: 'chat', from, text, ts: Date.now() };
+  }
+
   handleChat(conn, msg) {
     if (!this.room || conn.role !== 'player') return;
-    const text = String(msg.text || '').trim().slice(0, CHAT_MAX_LEN);
-    if (!text || !chatAllowed(conn)) return;
-    this.broadcast({ type: 'chat', from: conn.name || 'Player', text, ts: Date.now() });
+    const phraseId = isPhraseId(msg.phraseId) ? msg.phraseId : null;
+    const text = phraseId ? phraseText(phraseId, 'en') : String(msg.text || '').trim().slice(0, CHAT_MAX_LEN);
+    if (!text || (this.room.phraseOnly && !phraseId) || !chatAllowed(conn)) return;
+    this.broadcast(this.chatMessage(conn.name || 'Player', { phraseId, text }));
 
     // A virtual opponent answers now and then (not every message), after a
     // typing pause, in the room's language — and teases a chatterbox back to
@@ -358,14 +403,15 @@ export class GameRoom {
     const bot = this.room.players.find((p) => p.isBot);
     if (!bot || this.room.aiVsAi) return;
     this.botChatState = this.botChatState || {};
-    const reply = botChatReply(text, this.botChatState, { roomLang: this.room.lang });
+    const reply = botChatReply(text, this.botChatState, { roomLang: this.room.lang, phrases: !!this.room.phraseOnly });
     if (reply) this.botSays(bot, reply, 1500 + Math.random() * 2500);
   }
 
-  botSays(bot, text, delay) {
+  // `line` is a phrase id in a phrases-only room, otherwise text.
+  botSays(bot, line, delay) {
     setTimeout(() => {
       if (!this.room || !this.room.players.includes(bot) || this.sockets.size === 0) return;
-      this.broadcast({ type: 'chat', from: bot.name, text, ts: Date.now() });
+      this.broadcast(this.chatMessage(bot.name, this.room.phraseOnly ? { phraseId: line } : { text: line }));
     }, delay);
   }
 
@@ -387,7 +433,7 @@ export class GameRoom {
     const bot = this.room?.players.find((p) => p.isBot);
     const winner = this.room?.engineState.winner;
     if (!bot || this.room.aiVsAi || !winner || winner === 'draw') return;
-    const line = botGameOverLine(winner === bot.color, this.room.lang || (isKorean(bot.name) ? 'ko' : 'en'));
+    const line = botGameOverLine(winner === bot.color, this.room.lang || (isKorean(bot.name) ? 'ko' : 'en'), Math.random, { phrases: !!this.room.phraseOnly });
     if (line) this.botSays(bot, line, 1800 + Math.random() * 1500);
   }
 
@@ -469,6 +515,7 @@ export class GameRoom {
     const conn = this.sockets.get(ws);
     this.sockets.delete(ws);
     if (conn && this.accountOf) delete this.accountOf[conn.id];
+    if (conn) this.appConns?.delete(conn.id);
     if (!conn || !this.room) return;
     if (conn.role === 'player') {
       this.room.players = this.room.players.filter((p) => p.id !== conn.id);
@@ -488,6 +535,7 @@ export class GameRoom {
       hostName: this.room.hostName,
       playerCount: this.room.players.length,
       status: this.room.status,
+      chatMode: this.room.phraseOnly ? 'phrases' : 'free',
     };
   }
 

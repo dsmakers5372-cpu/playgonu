@@ -1,6 +1,8 @@
-// The /account/ page: sign in, sign up (an ID and a password — no email), and
-// "my account" (saved online record, password, sign out, delete). Language
-// comes from ?lang=, then the site's saved language choice, then the browser.
+// The account screens: sign in, sign up (an ID and a password — no email),
+// and "my account" (saved online record, password, sign out, delete).
+// mountAccount() fills any element — the /account/ page (accountPage.js) and
+// the Android app both use it. Wrap the root in an `.acct` element and load
+// styles/account.css.
 import { fetchMe, accountPost, readLocalStats } from './accountClient.js';
 
 const STRINGS = {
@@ -28,7 +30,7 @@ const STRINGS = {
     deleteBtn: 'Delete my account', deleted: 'Your account has been deleted.',
     playOnline: 'Play online →',
     errors: {
-      'bad-username': 'ID: 2–20 letters, numbers or “_” (no spaces).', 'bad-password': 'Password must be 8–128 characters.',
+      'bad-username': 'ID: 2–20 letters, numbers or “_” (no spaces).', 'name-not-allowed': 'That ID can’t be used — please pick another (no rude words, links or contact details).', 'bad-password': 'Password must be 8–128 characters.',
       mismatch: 'The two passwords don’t match.', taken: 'That ID is already taken. Try another one.',
       'too-many': 'Too many tries. Please wait a while and try again.', 'bad-login': 'Wrong ID or password.',
       'bad-current': 'The password is not correct.', 'signed-out': 'You’ve been signed out. Please sign in again.',
@@ -59,7 +61,7 @@ const STRINGS = {
     deleteBtn: '탈퇴하기', deleted: '탈퇴가 완료됐어요. 그동안 고마웠어요.',
     playOnline: '온라인 대전 하러 가기 →',
     errors: {
-      'bad-username': '아이디는 2~20자 글자·숫자·“_”만 쓸 수 있어요(띄어쓰기 없이).', 'bad-password': '비밀번호는 8~128자로 정해 주세요.',
+      'bad-username': '아이디는 2~20자 글자·숫자·“_”만 쓸 수 있어요(띄어쓰기 없이).', 'name-not-allowed': '쓸 수 없는 아이디예요. 욕설·링크·연락처가 없는 다른 아이디를 골라 주세요.', 'bad-password': '비밀번호는 8~128자로 정해 주세요.',
       mismatch: '비밀번호 두 개가 서로 달라요.', taken: '이미 있는 아이디예요. 다른 아이디를 써 주세요.',
       'too-many': '시도가 너무 많아요. 잠시 뒤에 다시 해주세요.', 'bad-login': '아이디 또는 비밀번호가 맞지 않아요.',
       'bad-current': '비밀번호가 맞지 않아요.', 'signed-out': '로그아웃됐어요. 다시 로그인해 주세요.',
@@ -90,7 +92,7 @@ const STRINGS = {
     deleteBtn: 'Eliminar mi cuenta', deleted: 'Tu cuenta ha sido eliminada.',
     playOnline: 'Jugar en línea →',
     errors: {
-      'bad-username': 'Usuario: 2–20 letras, números o “_” (sin espacios).', 'bad-password': 'La contraseña debe tener 8–128 caracteres.',
+      'bad-username': 'Usuario: 2–20 letras, números o “_” (sin espacios).', 'name-not-allowed': 'Ese usuario no se puede usar: elige otro (sin groserías, enlaces ni datos de contacto).', 'bad-password': 'La contraseña debe tener 8–128 caracteres.',
       mismatch: 'Las dos contraseñas no coinciden.', taken: 'Ese usuario ya existe. Prueba con otro.',
       'too-many': 'Demasiados intentos. Espera un poco.', 'bad-login': 'Usuario o contraseña incorrectos.',
       'bad-current': 'La contraseña no es correcta.', 'signed-out': 'Se cerró tu sesión. Vuelve a entrar.',
@@ -121,7 +123,7 @@ const STRINGS = {
     deleteBtn: '退会する', deleted: '退会が完了しました。',
     playOnline: 'オンライン対局へ →',
     errors: {
-      'bad-username': 'IDは2〜20文字の文字・数字・「_」のみ使えます（空白なし）。', 'bad-password': 'パスワードは8〜128文字にしてください。',
+      'bad-username': 'IDは2〜20文字の文字・数字・「_」のみ使えます（空白なし）。', 'name-not-allowed': 'このIDは使えません。暴言・リンク・連絡先を含まない別のIDにしてください。', 'bad-password': 'パスワードは8〜128文字にしてください。',
       mismatch: 'パスワードが一致しません。', taken: 'そのIDはすでに使われています。別のIDにしてください。',
       'too-many': '試行回数が多すぎます。しばらくしてからお試しください。', 'bad-login': 'IDまたはパスワードが違います。',
       'bad-current': 'パスワードが違います。', 'signed-out': 'ログアウトされました。もう一度ログインしてください。',
@@ -152,7 +154,7 @@ const STRINGS = {
     deleteBtn: '注销我的账号', deleted: '你的账号已注销。',
     playOnline: '去在线对局 →',
     errors: {
-      'bad-username': '用户名为 2–20 个字母、数字或“_”（不能有空格）。', 'bad-password': '密码需要 8–128 个字符。',
+      'bad-username': '用户名为 2–20 个字母、数字或“_”（不能有空格）。', 'name-not-allowed': '该用户名不可用，请换一个（不含脏话、链接或联系方式）。', 'bad-password': '密码需要 8–128 个字符。',
       mismatch: '两次输入的密码不一致。', taken: '该用户名已被使用，请换一个。',
       'too-many': '尝试次数过多，请稍后再试。', 'bad-login': '用户名或密码错误。',
       'bad-current': '密码不正确。', 'signed-out': '你已退出登录，请重新登录。',
@@ -161,198 +163,183 @@ const STRINGS = {
   },
 };
 
-const LANG_CODES = Object.keys(STRINGS);
+export const ACCOUNT_LANGS = Object.keys(STRINGS);
+export const accountPageTitle = (lang) => (STRINGS[lang] || STRINGS.en).pageTitle;
 
-function pickLang() {
-  const q = new URLSearchParams(location.search).get('lang');
-  if (LANG_CODES.includes(q)) return q;
-  try {
-    const saved = localStorage.getItem('playgonu:lang');
-    if (LANG_CODES.includes(saved)) return saved;
-  } catch { /* ignore */ }
-  const cookie = (document.cookie.match(/(?:^|;\s*)pg_lang=([a-z]{2})/) || [])[1];
-  if (LANG_CODES.includes(cookie)) return cookie;
-  const nav = (navigator.language || 'en').slice(0, 2).toLowerCase();
-  return LANG_CODES.includes(nav) ? nav : 'en';
-}
+// onlineHref: where "Play online →" goes; privacyHref: the privacy policy
+// (the app passes full playgonu.com addresses or its own routes).
+export function mountAccount(root, { lang: requestedLang = 'en', signup = false, onlineHref, privacyHref } = {}) {
+  const lang = STRINGS[requestedLang] ? requestedLang : 'en';
+  const t = STRINGS[lang];
+  const prefix = lang === 'en' ? '' : `/${lang}`;
+  onlineHref ??= `${prefix}/online.html`;
+  privacyHref ??= lang === 'ko' ? '/ko/privacy.html' : '/privacy.html';
 
-const lang = pickLang();
-const t = STRINGS[lang];
-const prefix = lang === 'en' ? '' : `/${lang}`;
-const onlineHref = `${prefix}/online.html`;
-const privacyHref = lang === 'ko' ? '/ko/privacy.html' : '/privacy.html';
-document.documentElement.lang = lang;
-document.title = t.pageTitle;
-document.querySelector('[data-home]').href = `${prefix}/`;
-
-const root = document.querySelector('[data-account-root]');
-
-// ---- tiny DOM helpers (all user-derived text goes in via textContent) ----
-function h(tag, attrs = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k === 'class') el.className = v;
-    else if (k === 'text') el.textContent = v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const c of children.flat()) if (c != null) el.append(c);
-  return el;
-}
-
-const field = (label, input, hint) => h('label', {}, label, input, hint ? h('span', { class: 'hint', text: hint }) : null);
-const input = (type, name, autocomplete, extra = {}) => h('input', { type, name, autocomplete, required: true, ...extra });
-const idInput = () => input('text', 'username', 'username', { maxlength: 20, autocapitalize: 'off', spellcheck: 'false' });
-const pwInput = (name, autocomplete) => input('password', name, autocomplete, { maxlength: 128 });
-const msgBox = () => h('div', { class: 'msg', role: 'status' });
-const showMsg = (box, text, ok = false) => { box.textContent = text || ''; box.className = `msg ${ok ? 'ok' : 'err'}`; };
-const errText = (code) => t.errors[code] || t.errors.network;
-const lead = (text) => h('p', { class: 'hint', style: 'margin:0;font-size:14px;line-height:1.7;', text });
-
-// A form whose submit handler gets the form's values and the message box,
-// with the submit button disabled while it runs.
-function form(children, submitLabel, onSubmit) {
-  const box = msgBox();
-  const btn = h('button', { class: 'btn-primary', type: 'submit', text: submitLabel });
-  const f = h('form', { class: 'acct-card', novalidate: true }, children, box, btn);
-  f.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    btn.disabled = true;
-    try { await onSubmit(Object.fromEntries(new FormData(f)), box, f); } finally { btn.disabled = false; }
-  });
-  return f;
-}
-
-const links = (...items) => h('div', { class: 'links' }, items.map(([label, fn]) => h('button', { type: 'button', text: label, onclick: fn })));
-
-// ---- screens ----
-function showSignin(notice) {
-  const f = form([
-    h('h2', { text: t.signinTitle }),
-    field(t.username, idInput()),
-    field(t.password, pwInput('password', 'current-password')),
-  ], t.signinBtn, async (v, box) => {
-    const r = await accountPost('/login', { username: v.username, password: v.password });
-    if (r.error) return showMsg(box, errText(r.error));
-    showProfile(r.user);
-  });
-  if (notice) showMsg(f.querySelector('.msg'), notice.text, notice.ok);
-  root.replaceChildren(
-    h('h1', { class: 'serif', text: t.signinTitle }),
-    lead(t.why),
-    f,
-    links([t.toSignup, () => showSignup()]),
-    h('p', { class: 'hint', style: 'margin:0;', text: t.forgotNote }),
-  );
-}
-
-function showSignup() {
-  const f = form([
-    h('h2', { text: t.signupTitle }),
-    field(t.username, idInput(), t.usernameHint),
-    field(t.password, pwInput('password', 'new-password'), t.passwordHint),
-    field(t.password2, pwInput('password2', 'new-password')),
-    h('p', { class: 'hint', style: 'margin:0;font-weight:700;', text: t.noRecovery }),
-    h('div', { class: 'consent' }, t.consentBody, ' ', h('a', { href: privacyHref, target: '_blank', rel: 'noopener', text: t.privacy })),
-  ], t.signupBtn, async (v, box) => {
-    if (v.password !== v.password2) return showMsg(box, t.errors.mismatch);
-    const r = await accountPost('/signup', { username: v.username, password: v.password, lang });
-    if (r.error) return showMsg(box, errText(r.error));
-    showProfile(r.user, { text: t.welcome, ok: true });
-  });
-  root.replaceChildren(
-    h('h1', { class: 'serif', text: t.signupTitle }),
-    lead(t.why),
-    f,
-    links([t.toSignin, () => showSignin()]),
-  );
-}
-
-function recordTable(stats) {
-  return h('table', {},
-    h('thead', {}, h('tr', {}, h('th', {}), h('th', { text: t.win }), h('th', { text: t.draw }), h('th', { text: t.loss }))),
-    h('tbody', {}, Object.keys(t.games).map((g) => {
-      const s = stats?.[g] || { wins: 0, draws: 0, losses: 0 };
-      return h('tr', {}, h('td', { text: t.games[g] }), h('td', { text: String(s.wins) }), h('td', { text: String(s.draws) }), h('td', { text: String(s.losses) }));
-    })),
-  );
-}
-
-function showProfile(user, notice) {
-  if (!user) return showSignin();
-  try { localStorage.setItem('playgonu:name', user.username); } catch { /* ignore */ }
-
-  const top = msgBox();
-  if (notice) showMsg(top, notice.text, notice.ok);
-
-  const recordCard = h('div', { class: 'acct-card' },
-    h('h2', { text: t.recordTitle }),
-    recordTable(user.stats),
-    h('p', { class: 'hint', style: 'margin:0;', text: t.recordNote }),
-  );
-  if (user.canImport) {
-    const local = Object.fromEntries(Object.keys(t.games).map((g) => [g, readLocalStats(g)]));
-    const n = Object.values(local).reduce((a, s) => a + s.wins + s.draws + s.losses, 0);
-    if (n > 0) {
-      const box = msgBox();
-      const btn = h('button', { class: 'btn', type: 'button', text: t.importBtn });
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        const r = await accountPost('/import', { stats: local });
-        if (r.error) { btn.disabled = false; return showMsg(box, errText(r.error)); }
-        showProfile(r.user, { text: t.imported, ok: true });
-      });
-      recordCard.append(h('div', { class: 'consent' }, t.importBody(n)), btn, box);
+  // ---- tiny DOM helpers (all user-derived text goes in via textContent) ----
+  function h(tag, attrs = {}, ...children) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
     }
+    for (const c of children.flat()) if (c != null) el.append(c);
+    return el;
   }
 
-  const pwForm = form([
-    field(t.currentPassword, pwInput('current', 'current-password')),
-    field(t.newPassword, pwInput('password', 'new-password'), t.passwordHint),
-    field(t.newPassword2, pwInput('password2', 'new-password')),
-  ], t.saveBtn, async (v, box, f) => {
-    if (v.password !== v.password2) return showMsg(box, t.errors.mismatch);
-    const r = await accountPost('/password', { current: v.current, password: v.password });
-    if (r.error) return r.error === 'signed-out' ? showSignin({ text: errText(r.error) }) : showMsg(box, errText(r.error));
-    f.reset();
-    showMsg(box, t.passwordChanged, true);
-  });
-  pwForm.classList.remove('acct-card');
+  const field = (label, input, hint) => h('label', {}, label, input, hint ? h('span', { class: 'hint', text: hint }) : null);
+  const input = (type, name, autocomplete, extra = {}) => h('input', { type, name, autocomplete, required: true, ...extra });
+  const idInput = () => input('text', 'username', 'username', { maxlength: 20, autocapitalize: 'off', spellcheck: 'false' });
+  const pwInput = (name, autocomplete) => input('password', name, autocomplete, { maxlength: 128 });
+  const msgBox = () => h('div', { class: 'msg', role: 'status' });
+  const showMsg = (box, text, ok = false) => { box.textContent = text || ''; box.className = `msg ${ok ? 'ok' : 'err'}`; };
+  const errText = (code) => t.errors[code] || t.errors.network;
+  const lead = (text) => h('p', { class: 'hint', style: 'margin:0;font-size:14px;line-height:1.7;', text });
 
-  const delForm = form([
-    h('p', { class: 'hint', style: 'margin:0;line-height:1.7;', text: t.deleteBody }),
-    field(t.password, pwInput('password', 'current-password')),
-  ], t.deleteBtn, async (v, box) => {
-    const r = await accountPost('/delete', { password: v.password });
-    if (r.error) return showMsg(box, errText(r.error));
-    await fetchMe(true);
-    showSignin({ text: t.deleted, ok: true });
-  });
-  delForm.classList.remove('acct-card');
-  delForm.querySelector('button[type=submit]').className = 'btn danger';
+  // A form whose submit handler gets the form's values and the message box,
+  // with the submit button disabled while it runs.
+  function form(children, submitLabel, onSubmit) {
+    const box = msgBox();
+    const btn = h('button', { class: 'btn-primary', type: 'submit', text: submitLabel });
+    const f = h('form', { class: 'acct-card', novalidate: true }, children, box, btn);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      btn.disabled = true;
+      try { await onSubmit(Object.fromEntries(new FormData(f)), box, f); } finally { btn.disabled = false; }
+    });
+    return f;
+  }
 
-  const signOut = h('button', { class: 'btn', type: 'button', text: t.signOut });
-  signOut.addEventListener('click', async () => {
-    await accountPost('/logout');
-    await fetchMe(true);
-    showSignin();
-  });
+  const links = (...items) => h('div', { class: 'links' }, items.map(([label, fn]) => h('button', { type: 'button', text: label, onclick: fn })));
 
-  root.replaceChildren(
-    h('h1', { class: 'serif', text: t.profileTitle }),
-    top,
-    h('div', { class: 'acct-card' },
-      h('div', { class: 'hint', text: t.signedInAs }),
-      h('div', { style: 'font-weight:700;word-break:break-all;', text: user.username }),
-      h('div', { class: 'links' }, h('a', { href: onlineHref, class: 'btn-primary', style: 'text-decoration:none;', text: t.playOnline }), signOut),
-    ),
-    recordCard,
-    h('div', { class: 'acct-card' }, h('details', {}, h('summary', { text: t.changePassword }), pwForm)),
-    h('div', { class: 'acct-card' }, h('details', {}, h('summary', { text: t.deleteTitle }), delForm)),
-  );
+  // ---- screens ----
+  function showSignin(notice) {
+    const f = form([
+      h('h2', { text: t.signinTitle }),
+      field(t.username, idInput()),
+      field(t.password, pwInput('password', 'current-password')),
+    ], t.signinBtn, async (v, box) => {
+      const r = await accountPost('/login', { username: v.username, password: v.password });
+      if (r.error) return showMsg(box, errText(r.error));
+      showProfile(r.user);
+    });
+    if (notice) showMsg(f.querySelector('.msg'), notice.text, notice.ok);
+    root.replaceChildren(
+      h('h1', { class: 'serif', text: t.signinTitle }),
+      lead(t.why),
+      f,
+      links([t.toSignup, () => showSignup()]),
+      h('p', { class: 'hint', style: 'margin:0;', text: t.forgotNote }),
+    );
+  }
+
+  function showSignup() {
+    const f = form([
+      h('h2', { text: t.signupTitle }),
+      field(t.username, idInput(), t.usernameHint),
+      field(t.password, pwInput('password', 'new-password'), t.passwordHint),
+      field(t.password2, pwInput('password2', 'new-password')),
+      h('p', { class: 'hint', style: 'margin:0;font-weight:700;', text: t.noRecovery }),
+      h('div', { class: 'consent' }, t.consentBody, ' ', h('a', { href: privacyHref, target: '_blank', rel: 'noopener', text: t.privacy })),
+    ], t.signupBtn, async (v, box) => {
+      if (v.password !== v.password2) return showMsg(box, t.errors.mismatch);
+      const r = await accountPost('/signup', { username: v.username, password: v.password, lang });
+      if (r.error) return showMsg(box, errText(r.error));
+      showProfile(r.user, { text: t.welcome, ok: true });
+    });
+    root.replaceChildren(
+      h('h1', { class: 'serif', text: t.signupTitle }),
+      lead(t.why),
+      f,
+      links([t.toSignin, () => showSignin()]),
+    );
+  }
+
+  function recordTable(stats) {
+    return h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}), h('th', { text: t.win }), h('th', { text: t.draw }), h('th', { text: t.loss }))),
+      h('tbody', {}, Object.keys(t.games).map((g) => {
+        const s = stats?.[g] || { wins: 0, draws: 0, losses: 0 };
+        return h('tr', {}, h('td', { text: t.games[g] }), h('td', { text: String(s.wins) }), h('td', { text: String(s.draws) }), h('td', { text: String(s.losses) }));
+      })),
+    );
+  }
+
+  function showProfile(user, notice) {
+    if (!user) return showSignin();
+    try { localStorage.setItem('playgonu:name', user.username); } catch { /* ignore */ }
+
+    const top = msgBox();
+    if (notice) showMsg(top, notice.text, notice.ok);
+
+    const recordCard = h('div', { class: 'acct-card' },
+      h('h2', { text: t.recordTitle }),
+      recordTable(user.stats),
+      h('p', { class: 'hint', style: 'margin:0;', text: t.recordNote }),
+    );
+    if (user.canImport) {
+      const local = Object.fromEntries(Object.keys(t.games).map((g) => [g, readLocalStats(g)]));
+      const n = Object.values(local).reduce((a, s) => a + s.wins + s.draws + s.losses, 0);
+      if (n > 0) {
+        const box = msgBox();
+        const btn = h('button', { class: 'btn', type: 'button', text: t.importBtn });
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          const r = await accountPost('/import', { stats: local });
+          if (r.error) { btn.disabled = false; return showMsg(box, errText(r.error)); }
+          showProfile(r.user, { text: t.imported, ok: true });
+        });
+        recordCard.append(h('div', { class: 'consent' }, t.importBody(n)), btn, box);
+      }
+    }
+
+    const pwForm = form([
+      field(t.currentPassword, pwInput('current', 'current-password')),
+      field(t.newPassword, pwInput('password', 'new-password'), t.passwordHint),
+      field(t.newPassword2, pwInput('password2', 'new-password')),
+    ], t.saveBtn, async (v, box, f) => {
+      if (v.password !== v.password2) return showMsg(box, t.errors.mismatch);
+      const r = await accountPost('/password', { current: v.current, password: v.password });
+      if (r.error) return r.error === 'signed-out' ? showSignin({ text: errText(r.error) }) : showMsg(box, errText(r.error));
+      f.reset();
+      showMsg(box, t.passwordChanged, true);
+    });
+    pwForm.classList.remove('acct-card');
+
+    const delForm = form([
+      h('p', { class: 'hint', style: 'margin:0;line-height:1.7;', text: t.deleteBody }),
+      field(t.password, pwInput('password', 'current-password')),
+    ], t.deleteBtn, async (v, box) => {
+      const r = await accountPost('/delete', { password: v.password });
+      if (r.error) return showMsg(box, errText(r.error));
+      await fetchMe(true);
+      showSignin({ text: t.deleted, ok: true });
+    });
+    delForm.classList.remove('acct-card');
+    delForm.querySelector('button[type=submit]').className = 'btn danger';
+
+    const signOut = h('button', { class: 'btn', type: 'button', text: t.signOut });
+    signOut.addEventListener('click', async () => {
+      await accountPost('/logout');
+      await fetchMe(true);
+      showSignin();
+    });
+
+    root.replaceChildren(
+      h('h1', { class: 'serif', text: t.profileTitle }),
+      top,
+      h('div', { class: 'acct-card' },
+        h('div', { class: 'hint', text: t.signedInAs }),
+        h('div', { style: 'font-weight:700;word-break:break-all;', text: user.username }),
+        h('div', { class: 'links' }, h('a', { href: onlineHref, class: 'btn-primary', style: 'text-decoration:none;', text: t.playOnline }), signOut),
+      ),
+      recordCard,
+      h('div', { class: 'acct-card' }, h('details', {}, h('summary', { text: t.changePassword }), pwForm)),
+      h('div', { class: 'acct-card' }, h('details', {}, h('summary', { text: t.deleteTitle }), delForm)),
+    );
+  }
+
+  fetchMe().then((user) => (user ? showProfile(user) : signup ? showSignup() : showSignin()));
 }
-
-// ---- start ----
-const wantsSignup = new URLSearchParams(location.search).has('signup');
-fetchMe().then((user) => (user ? showProfile(user) : wantsSignup ? showSignup() : showSignin()));

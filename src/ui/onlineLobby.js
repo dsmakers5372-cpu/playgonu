@@ -1,4 +1,6 @@
 import { connectToRoom, generateRoomId } from '../net/roomClient.js';
+import { apiUrl, isAppClient, siteUrl } from '../net/serverConfig.js';
+import { nameProblem, NAME_MAX } from '../shared/nameFilter.js';
 import { fetchMe, accountUrl } from './accountClient.js';
 
 // Every poll is a Worker + Durable Object request against the daily/monthly
@@ -18,6 +20,7 @@ const STRINGS = {
     join: 'Join',
     waitingHost: (name) => `${name}'s room`,
     enterNameFirst: 'Enter your name first.',
+    nameNotAllowed: 'Please use another name — up to 20 characters, no links, contact details or rude words.',
     roomTitlePlaceholder: 'Room name (optional)',
     statusWaiting: 'Waiting',
     statusPlaying: 'Playing',
@@ -47,6 +50,7 @@ const STRINGS = {
     join: '참가',
     waitingHost: (name) => `${name}님의 방`,
     enterNameFirst: '먼저 이름을 입력해 주세요.',
+    nameNotAllowed: '다른 이름을 써 주세요 — 20자 이내, 링크·연락처·욕설 없이.',
     roomTitlePlaceholder: '방 이름 (선택)',
     statusWaiting: '대기 중',
     statusPlaying: '플레이 중',
@@ -76,6 +80,7 @@ const STRINGS = {
     join: 'Entrar',
     waitingHost: (name) => `Sala de ${name}`,
     enterNameFirst: 'Primero escribe tu nombre.',
+    nameNotAllowed: 'Usa otro nombre: hasta 20 caracteres, sin enlaces, datos de contacto ni groserías.',
     roomTitlePlaceholder: 'Nombre de la sala (opcional)',
     statusWaiting: 'Esperando',
     statusPlaying: 'Jugando',
@@ -105,6 +110,7 @@ const STRINGS = {
     join: '参加',
     waitingHost: (name) => `${name}さんのルーム`,
     enterNameFirst: '先に名前を入力してください。',
+    nameNotAllowed: '別の名前にしてください（20文字以内、リンク・連絡先・暴言なし）。',
     roomTitlePlaceholder: 'ルーム名（任意）',
     statusWaiting: '待機中',
     statusPlaying: '対局中',
@@ -134,6 +140,7 @@ const STRINGS = {
     join: '加入',
     waitingHost: (name) => `${name} 的房间`,
     enterNameFirst: '请先输入你的名字。',
+    nameNotAllowed: '请换一个名字（不超过 20 个字符，不含链接、联系方式或脏话）。',
     roomTitlePlaceholder: '房间名称（可选）',
     statusWaiting: '等待中',
     statusPlaying: '对局中',
@@ -158,7 +165,7 @@ const STRINGS = {
 // `onMatched({ roomClient, color, name, engineState, gameType, ruleset })`
 // once two players are connected — from that point on, the caller owns the
 // actual board UI.
-export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatched, onState, onOpponentLeft, onChat, onRematchRequested, onRematchStart }) {
+export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatched, onState, onOpponentLeft, onChat, onChatMode, onRematchRequested, onRematchStart }) {
   const t = STRINGS[lang] || STRINGS.en;
   root.innerHTML = '';
 
@@ -168,7 +175,8 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
   const nameInput = document.createElement('input');
   nameInput.type = 'text';
   nameInput.placeholder = t.namePlaceholder;
-  nameInput.maxLength = 24;
+  nameInput.maxLength = NAME_MAX;
+  nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
   nameInput.className = 'pill';
   nameInput.style.cssText = 'width:100%;box-sizing:border-box;padding:12px 16px;font-size:15px;';
   try { nameInput.value = localStorage.getItem('playgonu:name') || ''; } catch { /* ignore */ }
@@ -248,7 +256,8 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
     if (!nameInput.value.trim()) nameInput.value = me.username;
   });
 
-  wrap.append(nameInput, accountLine, titleInput, rulesetSelect, spectateLabel, btnRow, statusArea, lobbyList);
+  // The app shows no typed text from other people, so no room titles there.
+  wrap.append(nameInput, accountLine, ...(isAppClient() ? [] : [titleInput]), rulesetSelect, spectateLabel, btnRow, statusArea, lobbyList);
   root.appendChild(wrap);
 
   let pollTimer = null;
@@ -265,7 +274,7 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
 
   async function refreshLobby() {
     try {
-      const res = await fetch(`/api/lobby?game=${encodeURIComponent(gameType)}`);
+      const res = await fetch(apiUrl(`/api/lobby?game=${encodeURIComponent(gameType)}`));
       const rooms = await res.json();
       renderRooms(rooms);
     } catch { /* transient network hiccup — try again next tick */ }
@@ -298,7 +307,7 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
       const label = document.createElement('span');
       label.style.cssText = `font-size:14px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${waiting ? '' : 'color:var(--ink-soft);'}`;
       if (!waiting) label.textContent = `${r.hostName} vs ${r.guestName || '…'}`;
-      else if (r.title) label.textContent = `${r.title} · ${r.hostName}`;
+      else if (r.title && (r.isVirtual || !isAppClient())) label.textContent = `${r.title} · ${r.hostName}`;
       else label.textContent = t.waitingHost(r.hostName);
       if (gameType === 'cham' && r.ruleset === 'western') label.textContent += ` · ${t.rulesetWestern}`;
       if (gameType === 'gomoku') label.textContent += ` · ${r.ruleset === 'renju' ? t.rulesetRenju : t.rulesetFreestyle}`;
@@ -340,6 +349,11 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
       nameInput.placeholder = t.enterNameFirst;
       return null;
     }
+    if (nameProblem(name)) {
+      nameInput.setCustomValidity(t.nameNotAllowed);
+      nameInput.reportValidity();
+      return null;
+    }
     try { localStorage.setItem('playgonu:name', name); } catch { /* ignore */ }
     return name;
   }
@@ -364,13 +378,14 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
     let opponentName = null;
     let vsBot = false;
     let players = null;
+    let chatMode = 'free';
 
     function tryMatch(roomInfo) {
       if (matched) return;
       if (roomInfo.playerCount === 2 || myRole === 'spectator') {
         matched = true;
         stopPolling();
-        onMatched({ roomClient: client, color: myColor, role: myRole, name, opponentName, vsBot, players, gameType, ruleset: roomInfo.ruleset });
+        onMatched({ roomClient: client, color: myColor, role: myRole, name, opponentName, vsBot, players, gameType, ruleset: roomInfo.ruleset, chatMode });
       }
     }
 
@@ -385,6 +400,8 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
       ruleset: chosenRuleset(),
       handlers: {
         onJoined(msg) {
+          // The server swaps a name it doesn't allow for a "Player1234" one.
+          if (msg.yourName) name = msg.yourName;
           myColor = msg.color;
           myRole = msg.role;
           // The server includes opponentName directly whenever a second
@@ -397,6 +414,7 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
           else if (msg.room.playerCount === 2 && msg.room.hostName !== name) opponentName = msg.room.hostName;
           vsBot = !!msg.vsBot;
           players = msg.players ?? null;
+          if (msg.room.chatMode) chatMode = msg.room.chatMode;
           if (msg.role === 'player' && msg.room.playerCount < 2 && msg.room.isPublic) {
             statusArea.innerHTML = '';
             const card = document.createElement('div');
@@ -427,7 +445,9 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
             linkBox.readOnly = true;
             linkBox.className = 'pill';
             linkBox.style.cssText = 'flex:1;box-sizing:border-box;padding:10px 14px;font-size:13px;';
-            linkBox.value = `${location.origin}${location.pathname}?game=${encodeURIComponent(gameType)}&room=${roomId}`;
+            linkBox.value = isAppClient()
+              ? siteUrl(`/online?game=${encodeURIComponent(gameType)}&room=${roomId}`)
+              : `${location.origin}${location.pathname}?game=${encodeURIComponent(gameType)}&room=${roomId}`;
             const copyBtn = document.createElement('button');
             copyBtn.className = 'btn';
             copyBtn.textContent = t.copy;
@@ -457,6 +477,10 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
         },
         onChat(msg) {
           onChat?.(msg);
+        },
+        onChatMode(mode) {
+          chatMode = mode;
+          onChatMode?.(mode);
         },
         onRematchRequested(msg) {
           onRematchRequested?.(msg);
@@ -539,7 +563,7 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
     // on anyway.
     const name = requireName();
     if (name) {
-      fetch(`/api/lobby?game=${encodeURIComponent(gameType)}`)
+      fetch(apiUrl(`/api/lobby?game=${encodeURIComponent(gameType)}`))
         .then((res) => res.json())
         .then((rooms) => {
           const virtual = rooms.filter((r) => r.isVirtual && r.status === 'waiting');

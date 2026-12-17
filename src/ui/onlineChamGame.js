@@ -482,6 +482,8 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
           opponentColorHex: PLAYER_COLOR[opponentColor].fill,
         });
         panel.onSendChat((text) => roomClient.sendChat(text));
+        panel.onSendPhrase((phraseId) => roomClient.sendPhrase(phraseId));
+        if (info.chatMode === 'phrases') panel.setPhraseMode(true);
         panel.onResign(() => roomClient.sendResign());
         panel.addSystemMessage(t.gameStarted(myColor));
         panel.startTimer();
@@ -517,7 +519,10 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
       }
     },
     onChat(msg) {
-      panel?.addChatMessage(msg.from, msg.text);
+      panel?.addChatMessage(msg.from, msg.text, msg.phraseId);
+    },
+    onChatMode(mode) {
+      if (mode === 'phrases') panel?.setPhraseMode(true);
     },
     onRematchRequested(msg) {
       panel?.addSystemMessage(t.rematchAsked(msg.name));

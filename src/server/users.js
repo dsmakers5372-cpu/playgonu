@@ -96,13 +96,26 @@ export function readUserCookie(request) {
 export const userCookie = (token, secure) => `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_SECONDS}${secure ? '; Secure' : ''}`;
 export const clearedUserCookie = (secure) => `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`;
 
-// The signed-in user behind this request, or null.
-export async function sessionUser(request, env) {
-  if (!env.DB || !env.SESSION_SECRET) return null;
-  const s = await readUserSession(readUserCookie(request), env.SESSION_SECRET);
+// The Android app can't use the cookie (its page is another origin), so it
+// sends the same signed token as `Authorization: Bearer <token>`.
+export function readBearer(request) {
+  const m = (request.headers.get('Authorization') || '').match(/^Bearer\s+(\S+)$/i);
+  return m ? m[1] : null;
+}
+
+// The user behind a session token (from the cookie, a Bearer header or an
+// app's room join message), or null.
+export async function userFromToken(token, env) {
+  if (!token || !env.DB || !env.SESSION_SECRET) return null;
+  const s = await readUserSession(token, env.SESSION_SECRET);
   if (!s) return null;
   const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(s.uid).first();
   return user && user.session_ver === s.ver ? user : null;
+}
+
+// The signed-in user behind this request, or null.
+export function sessionUser(request, env) {
+  return userFromToken(readBearer(request) || readUserCookie(request), env);
 }
 
 // ---- rate limits ----------------------------------------------------------------

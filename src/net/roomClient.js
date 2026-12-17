@@ -2,15 +2,17 @@
 // both Cham-gonu and Gomoku's online mode. One room = one Durable Object on
 // the server (src/durable/GameRoom.js); this just connects, (re)sends the
 // join message, and dispatches incoming messages to the caller's handlers.
+import { wsUrl, authToken } from './serverConfig.js';
+
 export function connectToRoom({ roomId, name, title, isPublic, allowSpectators = true, spectate = false, gameType, ruleset, handlers }) {
-  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(`${protocol}//${location.host}/ws/room/${encodeURIComponent(roomId)}`);
+  const ws = new WebSocket(wsUrl(`/ws/room/${encodeURIComponent(roomId)}`));
   let closedByUs = false;
 
   ws.addEventListener('open', () => {
     // The page's language sets the room's language (a virtual opponent chats in it).
     const lang = (document.documentElement.lang || 'en').slice(0, 2);
-    ws.send(JSON.stringify({ type: 'join', roomId, name, title, isPublic: !!isPublic, allowSpectators: !!allowSpectators, spectate: !!spectate, gameType, ruleset, lang }));
+    const token = authToken();
+    ws.send(JSON.stringify({ type: 'join', roomId, name, title, isPublic: !!isPublic, allowSpectators: !!allowSpectators, spectate: !!spectate, gameType, ruleset, lang, ...(token ? { token } : {}) }));
     handlers.onOpen?.();
   });
 
@@ -23,6 +25,7 @@ export function connectToRoom({ roomId, name, title, isPublic, allowSpectators =
       case 'opponent-left': handlers.onOpponentLeft?.(msg); break;
       case 'state': handlers.onState?.(msg); break;
       case 'chat': handlers.onChat?.(msg); break;
+      case 'chat-mode': handlers.onChatMode?.(msg.mode); break;
       case 'rematch-requested': handlers.onRematchRequested?.(msg); break;
       case 'rematch-start': handlers.onRematchStart?.(msg); break;
       case 'error': handlers.onError?.(msg); break;
@@ -42,6 +45,9 @@ export function connectToRoom({ roomId, name, title, isPublic, allowSpectators =
     },
     sendChat(text) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'chat', text }));
+    },
+    sendPhrase(phraseId) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'chat', phraseId }));
     },
     sendRematch() {
       if (ws.readyState !== WebSocket.OPEN) return false;

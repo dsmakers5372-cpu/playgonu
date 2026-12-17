@@ -1,6 +1,7 @@
 import { createRapfiHint, rapfiSupported } from './rapfiHint.js';
+import { isAppClient } from '../net/serverConfig.js';
 
-const CHAMPION_MOVE_MS = 5000;
+export const CHAMPION_MOVE_MS = 5000;
 const RAPFI_URL = 'https://github.com/dhbloo/rapfi';
 
 export const CHAMPION_STRINGS = {
@@ -19,6 +20,7 @@ export const CHAMPION_STRINGS = {
     play: 'Play',
     cancel: 'Choose another level',
     device: 'On older phones or devices with 4 GB of RAM or less, it may be slow or may not run at all.',
+    appPoint: 'It runs on your phone — no moves are sent to a server.',
   },
   ko: {
     title: '챔피언 AI — RAPFI',
@@ -35,6 +37,7 @@ export const CHAMPION_STRINGS = {
     play: '게임하기',
     cancel: '다른 난이도 고르기',
     device: '오래된 휴대폰이나 RAM 4GB 이하 기기에서는 느리거나 작동하지 않을 수 있습니다.',
+    appPoint: '엔진은 내 휴대폰 안에서 실행되며, 수가 서버로 전송되지 않습니다.',
   },
   es: {
     title: 'IA Campeona — RAPFI',
@@ -51,6 +54,7 @@ export const CHAMPION_STRINGS = {
     play: 'Jugar',
     cancel: 'Elegir otro nivel',
     device: 'En móviles antiguos o dispositivos con 4 GB de RAM o menos, puede ir lento o no funcionar.',
+    appPoint: 'Se ejecuta en tu teléfono: ninguna jugada se envía a un servidor.',
   },
   ja: {
     title: 'チャンピオンAI — RAPFI',
@@ -67,6 +71,7 @@ export const CHAMPION_STRINGS = {
     play: '対局する',
     cancel: '別のレベルを選ぶ',
     device: '古いスマートフォンやRAM 4GB以下の端末では、動作が遅かったり動かなかったりする場合があります。',
+    appPoint: 'エンジンはお使いのスマートフォン内で動き、着手がサーバーに送られることはありません。',
   },
   zh: {
     title: '冠军AI — RAPFI',
@@ -83,6 +88,7 @@ export const CHAMPION_STRINGS = {
     play: '开始对局',
     cancel: '选择其他难度',
     device: '在较旧的手机或内存（RAM）4GB及以下的设备上，可能运行缓慢或无法运行。',
+    appPoint: '引擎在你的手机内运行，落子不会发送到服务器。',
   },
 };
 
@@ -94,9 +100,10 @@ export function championSupported() {
 // loading as soon as the intro panel opens, so by the time the player has read
 // it and made the first move as Black it is usually ready; if not, the
 // champion's reply simply waits for the load to finish.
-export function createChampion({ lang }) {
+// moveMs: the champion's thinking time per move (the app's stage ladder sets it).
+export function createChampion({ lang, moveMs = CHAMPION_MOVE_MS }) {
   const t = CHAMPION_STRINGS[lang] || CHAMPION_STRINGS.en;
-  const engine = createRapfiHint({ searchMs: CHAMPION_MOVE_MS });
+  const engine = createRapfiHint({ searchMs: moveMs });
   const loads = new Map();
   const results = new Map();
   let handlers = null;
@@ -139,7 +146,9 @@ export function createChampion({ lang }) {
   lead.textContent = t.lead;
   const list = document.createElement('ul');
   Object.assign(list.style, { margin: '0', paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '14px', lineHeight: '1.55', color: 'var(--ink-soft)' });
-  for (const point of t.points) {
+  // The third point says where the engine runs: the browser, or the phone in the app.
+  const points = isAppClient() ? t.points.map((p, i) => (i === 2 ? t.appPoint : p)) : t.points;
+  for (const point of points) {
     const li = document.createElement('li');
     li.textContent = point;
     list.appendChild(li);
@@ -217,5 +226,5 @@ export function createChampion({ lang }) {
     return result.index;
   }
 
-  return { openIntro, chooseMove, warmUp: (ruleset) => { load(ruleset); } };
+  return { openIntro, chooseMove, warmUp: (ruleset) => { load(ruleset); }, setMoveMs: (ms) => engine.setSearchMs(ms) };
 }

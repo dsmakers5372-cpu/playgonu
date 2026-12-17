@@ -38,6 +38,7 @@ export function boardCommand(moves) {
 }
 
 export function createRapfiHint({ searchMs = 3000, loadTimeoutMs = 90000 } = {}) {
+  let moveMs = searchMs;
   let worker = null;
   let readyPromise = null;
   let nextId = 0;
@@ -102,7 +103,7 @@ export function createRapfiHint({ searchMs = 3000, loadTimeoutMs = 90000 } = {})
     const id = ++nextId;
     return new Promise((resolve, reject) => {
       waiting.set(id, { resolve, reject });
-      worker.postMessage({ t: 'ask', id, rule: ruleset === 'renju' ? 4 : 0, ms: searchMs, board: boardCommand(moves) });
+      worker.postMessage({ t: 'ask', id, rule: ruleset === 'renju' ? 4 : 0, ms: moveMs, board: boardCommand(moves) });
     });
   }
 
@@ -123,5 +124,5 @@ export function createRapfiHint({ searchMs = 3000, loadTimeoutMs = 90000 } = {})
     }
   }
 
-  return { ask, preload, isStarted: () => readyPromise !== null };
+  return { ask, preload, isStarted: () => readyPromise !== null, setSearchMs: (ms) => { moveMs = ms; } };
 }

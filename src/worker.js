@@ -16,6 +16,8 @@ import { handleAccount } from './server/account.js';
 import { ensureSchema } from './server/schema.js';
 import { handlePlayStat } from './server/playStats.js';
 import { handleCollabInbox } from './server/collab.js';
+import { preflight, withCors, wsOriginAllowed, handleAppConfig } from './server/appAccess.js';
+import { handleChampion } from './server/champion.js';
 import { BLOG_LANGS, renderPost, renderIndex, injectIndexCards, gamePageFor, pickVideo, injectVideo, injectSitemap } from './server/site.js';
 
 export { GameRoom, Lobby };
@@ -113,32 +115,21 @@ async function route(request, env) {
     if (url.pathname.startsWith('/ws/room/')) {
       const roomId = url.pathname.slice('/ws/room/'.length);
       if (!roomId) return new Response('Missing room id', { status: 400 });
+      if (!wsOriginAllowed(request, url)) return new Response('forbidden', { status: 403 });
       const id = env.GAME_ROOM.idFromName(roomId);
       return env.GAME_ROOM.get(id).fetch(request);
     }
 
-    // Public-room dashboard list, e.g. /api/lobby?game=cham
-    if (url.pathname === '/api/lobby') {
-      const id = env.LOBBY.idFromName('global');
-      return env.LOBBY.get(id).fetch(request);
-    }
+    // The API routes the Android app (another origin) also calls.
+    const appApi = url.pathname === '/api/lobby' || url.pathname === '/api/stat' || url.pathname === '/api/app-config'
+      || url.pathname === '/api/account' || url.pathname.startsWith('/api/account/') || url.pathname.startsWith('/api/champion/');
+    if (appApi && request.method === 'OPTIONS') return preflight(request);
+    if (appApi) return withCors(request, await routeApi(request, env, url));
 
     // Admin page API (sign-in, blog posts, videos).
     if (url.pathname === '/api/admin' || url.pathname.startsWith('/api/admin/')) {
       await ensureSchema(env);
       return handleAdmin(request, env, url);
-    }
-
-    // Anonymous Gomoku play counters (counts only).
-    if (url.pathname === '/api/stat') {
-      await ensureSchema(env);
-      return handlePlayStat(request, env, url);
-    }
-
-    // Optional player accounts (sign-up, sign-in, saved online record).
-    if (url.pathname === '/api/account' || url.pathname.startsWith('/api/account/')) {
-      await ensureSchema(env);
-      return handleAccount(request, env, url);
     }
 
     // Cross-project mailbox (key-authenticated, not a visitor-facing API).
@@ -194,4 +185,21 @@ async function route(request, env) {
     }
 
     return env.ASSETS.fetch(request);
+}
+
+async function routeApi(request, env, url) {
+  // Public-room dashboard list, e.g. /api/lobby?game=cham
+  if (url.pathname === '/api/lobby') {
+    const id = env.LOBBY.idFromName('global');
+    return env.LOBBY.get(id).fetch(request);
+  }
+  // Minimum app version and the fixed chat lines, for the Android app.
+  if (url.pathname === '/api/app-config') return handleAppConfig(request);
+  await ensureSchema(env);
+  // Anonymous Gomoku play counters (counts only).
+  if (url.pathname === '/api/stat') return handlePlayStat(request, env, url);
+  // Champion ladder wins and the Hall of Fame.
+  if (url.pathname.startsWith('/api/champion/')) return handleChampion(request, env, url);
+  // Optional player accounts (sign-up, sign-in, saved online record).
+  return handleAccount(request, env, url);
 }

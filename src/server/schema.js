@@ -1,8 +1,8 @@
 // Creates the admin tables on first use (IF NOT EXISTS), so a freshly made
 // D1 database works without a separate migration step. Runs once per Worker
 // instance. Keep in sync with migrations/0001_admin_blog_videos.sql,
-// migrations/0002_accounts.sql, migrations/0003_gomoku_plays.sql and
-// migrations/0004_collab_inbox.sql.
+// migrations/0002_accounts.sql, migrations/0003_gomoku_plays.sql,
+// migrations/0004_collab_inbox.sql and migrations/0005_champion.sql.
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL, lang TEXT NOT NULL, tag TEXT NOT NULL DEFAULT '',
@@ -28,6 +28,11 @@ const STATEMENTS = [
   // Cross-project mailbox — keep in sync with migrations/0004_collab_inbox.sql.
   `CREATE TABLE IF NOT EXISTS collab_inbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT, to_party TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  // Champion ladder and Pro unlocks — keep in sync with migrations/0005_champion.sql.
+  `CREATE TABLE IF NOT EXISTS champion_wins (
+    user_id INTEGER NOT NULL, ruleset TEXT NOT NULL, stage INTEGER NOT NULL, move_ms INTEGER NOT NULL, moves INTEGER NOT NULL,
+    move_log TEXT NOT NULL, client TEXT NOT NULL DEFAULT 'web', won_at TEXT NOT NULL, PRIMARY KEY (user_id, ruleset))`,
+  `CREATE TABLE IF NOT EXISTS user_pro (user_id INTEGER PRIMARY KEY, ruleset TEXT NOT NULL, stage INTEGER NOT NULL, unlocked_at TEXT NOT NULL)`,
 ];
 
 let ready = null;

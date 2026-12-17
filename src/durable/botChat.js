@@ -33,12 +33,21 @@ function kindOf(text) {
   return null;
 }
 
+// In a phrases-only room (src/i18n/chatPhrases.js) it answers with a phrase id.
+const PHRASE_LINES = {
+  greet: ['hi', 'good_luck'],
+  gg: ['gg', 'thanks'],
+  praise: ['thanks'],
+  winGG: ['gg'],
+  loseGG: ['gg', 'nice_move'],
+};
+
 const pick = (list, rand) => list[Math.floor(rand() * list.length) % list.length];
 
-// state: { lastReplyAt, replies }. Returns the reply text, or null to stay quiet.
-// `roomLang` is the language the room was made in; without one, the bot
-// answers in the language it was spoken to.
-export function botChatReply(text, state, { now = Date.now(), rand = Math.random, roomLang } = {}) {
+// state: { lastReplyAt, replies }. Returns the reply text (a phrase id when
+// `phrases`), or null to stay quiet. `roomLang` is the language the room was
+// made in; without one, the bot answers in the language it was spoken to.
+export function botChatReply(text, state, { now = Date.now(), rand = Math.random, roomLang, phrases = false } = {}) {
   const lang = roomLang === 'ko' || roomLang === 'en' ? roomLang : isKorean(text) ? 'ko' : 'en';
   const kind = kindOf(text);
   if (!kind) return null;
@@ -48,11 +57,12 @@ export function botChatReply(text, state, { now = Date.now(), rand = Math.random
   if (rand() >= chance) return null;
   state.lastReplyAt = now;
   state.replies = (state.replies || 0) + 1;
-  return pick(LINES[lang][kind], rand);
+  return pick(phrases ? PHRASE_LINES[kind] : LINES[lang][kind], rand);
 }
 
 // A line after the game, from the bot's side (it won or lost); null = silent.
-export function botGameOverLine(botWon, lang, rand = Math.random) {
+export function botGameOverLine(botWon, lang, rand = Math.random, { phrases = false } = {}) {
   if (rand() > 0.6) return null;
-  return pick(LINES[lang === 'ko' ? 'ko' : 'en'][botWon ? 'winGG' : 'loseGG'], rand);
+  const kind = botWon ? 'winGG' : 'loseGG';
+  return pick(phrases ? PHRASE_LINES[kind] : LINES[lang === 'ko' ? 'ko' : 'en'][kind], rand);
 }

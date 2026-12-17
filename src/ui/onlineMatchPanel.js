@@ -9,6 +9,8 @@
 // .textContent, never innerHTML, even though today's players are casual
 // opponents rather than attackers.
 import { fetchMe } from './accountClient.js';
+import { CHAT_PHRASES, phraseText } from '../i18n/chatPhrases.js';
+import { isAppClient } from '../net/serverConfig.js';
 
 const STRINGS = {
   en: {
@@ -277,7 +279,25 @@ export function mountMatchPanel(root, { lang = 'en', gameType, youName, opponent
   chatSend.style.cssText = 'padding:8px 16px;';
   chatSend.textContent = t.send;
   chatForm.append(chatInput, chatSend);
-  chatCard.append(chatHeader, chatLog, chatForm);
+  // A room with an app player in it (and the app itself) chats in fixed
+  // phrases only: buttons instead of the text box.
+  const phraseRow = document.createElement('div');
+  phraseRow.style.cssText = 'display:none;flex-wrap:wrap;gap:6px;padding:10px 16px;border-top:1px solid var(--border, #e6e0d4);';
+  for (const p of CHAT_PHRASES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn';
+    b.style.cssText = 'padding:6px 12px;font-size:13px;';
+    b.textContent = phraseText(p.id, lang);
+    b.addEventListener('click', () => onSendPhrase?.(p.id));
+    phraseRow.appendChild(b);
+  }
+  function setPhraseMode(on) {
+    chatForm.style.display = on ? 'none' : 'flex';
+    phraseRow.style.display = on ? 'flex' : 'none';
+  }
+  setPhraseMode(isAppClient());
+  chatCard.append(chatHeader, chatLog, chatForm, phraseRow);
 
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;top:14px;left:50%;transform:translate(-50%,-10px);z-index:999;opacity:0;transition:opacity .25s ease,transform .25s ease;pointer-events:none;max-width:min(90vw,420px);';
@@ -325,6 +345,7 @@ export function mountMatchPanel(root, { lang = 'en', gameType, youName, opponent
   }
 
   let onSendChat = null;
+  let onSendPhrase = null;
   chatForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = chatInput.value.trim();
@@ -360,11 +381,16 @@ export function mountMatchPanel(root, { lang = 'en', gameType, youName, opponent
     startTimer,
     stopTimer,
     addSystemMessage(text) { appendChatLine({ system: true, text }); },
-    addChatMessage(from, text) {
-      appendChatLine({ from, text });
-      showOverlay(from, text);
+    // A chat message from the room: a fixed phrase (shown in this page's
+    // language) or typed text.
+    addChatMessage(from, text, phraseId) {
+      const shown = phraseId ? phraseText(phraseId, lang) || text : text;
+      appendChatLine({ from, text: shown });
+      showOverlay(from, shown);
     },
+    setPhraseMode,
     onSendChat(fn) { onSendChat = fn; },
+    onSendPhrase(fn) { onSendPhrase = fn; },
     onResign(fn) { onResign = fn; },
     // A system line when a game ended by resignation.
     noteResign(byYou) { appendChatLine({ system: true, text: byYou ? t.youResigned : t.oppResigned(opponentName) }); },

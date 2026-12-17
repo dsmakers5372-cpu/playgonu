@@ -16,6 +16,7 @@ function fakeD1() {
     run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
   });
   db.exec(fs.readFileSync(new URL('../migrations/0002_accounts.sql', import.meta.url), 'utf8'));
+  db.exec(fs.readFileSync(new URL('../migrations/0005_champion.sql', import.meta.url), 'utf8'));
   return { prepare: (sql) => stmt(sql), batch: async (list) => { for (const s of list) await s.run(); }, raw: db };
 }
 
@@ -158,4 +159,14 @@ test('the account schema in schema.js matches the migration', () => {
   const src = fs.readFileSync(new URL('../src/server/schema.js', import.meta.url), 'utf8');
   for (const table of ['users', 'user_stats', 'rate_limits']) assert.match(src, new RegExp(`CREATE TABLE IF NOT EXISTS ${table} `));
   assert.match(src, /username_key TEXT NOT NULL UNIQUE/);
+});
+
+test('sign-up refuses IDs that are rude or look like contact details', async () => {
+  const { call } = setup();
+  for (const username of ['fuck_you', '씨발놈', '01012345678']) {
+    const r = await call('/signup', { username, password: 'correct horse' });
+    assert.equal(r.status, 400, username);
+    assert.equal(r.data.error, 'name-not-allowed', username);
+  }
+  assert.equal((await call('/signup', { username: 'Fukuoka_fan', password: 'correct horse' })).status, 200);
 });

@@ -18,7 +18,7 @@ import { guardedSelect } from './guardedSelect.js';
 import { createGameStats, formatElapsed } from './gameStats.js';
 import { playPlaceSound } from './sound.js';
 import { saveRecord } from '../engine/gomokuRecord.js';
-import { createChampion, championSupported } from './gomokuChampion.js';
+import { createChampion, championSupported, CHAMPION_MOVE_MS } from './gomokuChampion.js';
 import { reportPlay } from './playStats.js';
 
 const AI_MOVE_DELAY_MS = 450;
@@ -97,7 +97,10 @@ function statusText(lang, game) {
   return s.toMove(PLAYER_NAME[lang][game.turn]);
 }
 
-export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
+// championMoveMs: the champion's thinking time per move (default 5 s).
+// onGameEnd({ winner, humanWon, opponent, ruleset, moves, moveLog, moveMs, undos }):
+// called each time a game reaches a result — `undos` counts take-backs in it.
+export function mountGomokuGame(root, { lang: requestedLang = 'en', championMoveMs, onGameEnd } = {}) {
   const lang = STRINGS[requestedLang] ? requestedLang : 'en';
   const svg = root.querySelector('[data-board-svg]');
   const boardFrame = root.querySelector('[data-board-frame]');
@@ -123,7 +126,8 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
   const rulesetSelect = root.querySelector('[data-ruleset]');
   const foulNote = root.querySelector('[data-foul-note]');
 
-  const champion = aiDifficultySelect && championSupported() ? createChampion({ lang }) : null;
+  const champion = aiDifficultySelect && championSupported() ? createChampion({ lang, ...(championMoveMs ? { moveMs: championMoveMs } : {}) }) : null;
+  let currentChampionMs = championMoveMs || CHAMPION_MOVE_MS;
   if (!champion && aiDifficultySelect) {
     const championOption = aiDifficultySelect.querySelector('option[value="champion"]');
     if (championOption) championOption.remove();
@@ -153,6 +157,7 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
   let history = [];
   let moveLog = [];
   let gameId = Date.now();
+  let undoCount = 0;
   // On a dense 15x15 board, a mis-tap is easy on mobile — in the default
   // "safe" tap mode the first tap on a point just previews a faint stone
   // there and tapping that same point again commits the move; "fast" mode
@@ -363,10 +368,28 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
     saveRecord({ id: gameId, t: Date.now(), ruleset: game.ruleset, moves: moveLog.slice(), mode: aiEnabled ? 'ai' : 'local' });
   }
 
+  function notifyGameEnd() {
+    if (!onGameEnd) return;
+    const opponent = !aiEnabled ? 'local' : aiDifficultySelect ? aiDifficultySelect.value : 'ai';
+    try {
+      onGameEnd({
+        winner: game.winner,
+        humanWon: game.winner !== 'draw' && (!aiEnabled || game.winner !== aiPlayer),
+        opponent,
+        ruleset: game.ruleset,
+        moves: moveLog.length,
+        moveLog: moveLog.slice(),
+        moveMs: opponent === 'champion' ? currentChampionMs : null,
+        undos: undoCount,
+      });
+    } catch (err) { console.error(err); }
+  }
+
   function showWinBanner() {
     if (!game.winner) return;
     reportFinish();
     saveFinishedGame();
+    notifyGameEnd();
     stats.stop();
     winMessage.textContent = statusText(lang, game);
     if (winMoves) winMoves.textContent = String(stats.moveCount);
@@ -399,6 +422,7 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
     history = [];
     moveLog = [];
     gameId = Date.now();
+    undoCount = 0;
     previewIndex = null;
     cancelChampion();
     stats.reset();
@@ -412,6 +436,7 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
   function undo() {
     if (history.length === 0) return;
     previewIndex = null;
+    undoCount++;
     cancelChampion();
     game = history.pop();
     let undone = 1;
@@ -498,4 +523,12 @@ export function mountGomokuGame(root, { lang: requestedLang = 'en' } = {}) {
   applyTheme(getStoredTheme());
   renderToolbar();
   stats.start();
+
+  return {
+    // For the app's stage ladder: the champion's thinking time from the next move on.
+    setChampionMoveMs(ms) {
+      currentChampionMs = ms;
+      champion?.setMoveMs(ms);
+    },
+  };
 }

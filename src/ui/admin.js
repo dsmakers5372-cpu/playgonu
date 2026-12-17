@@ -248,7 +248,7 @@ async function loadPlays() {
   const split = (label, items, key) => `${label}: ${items.map(([v, name]) => `${name} ${sumRows(rows, (r) => r.event === 'start' && r[key] === v)}`).join(' · ')}`;
   $('[data-plays-split]').textContent = [
     split('언어별 시작', Object.entries(PLAY_LANGS), 'lang'),
-    split('위치', [['site', '사이트'], ['embed', '퍼가기']], 'src'),
+    split('위치', [['site', '사이트'], ['embed', '퍼가기'], ['app', '앱']], 'src'),
     split('룰', [['freestyle', '자유룰'], ['renju', '렌주룰']], 'ruleset'),
   ].join('  /  ');
 

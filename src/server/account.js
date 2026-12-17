@@ -2,7 +2,13 @@
 // else (no email, so a forgotten password can't be recovered). Answers carry
 // short codes (`error: 'bad-login'` etc.); the account page turns them into
 // text in the visitor's language. Every write must come from this site's own
-// pages (Origin check, on top of the SameSite=Lax cookie).
+// pages or the Android app (Origin check, on top of the SameSite=Lax cookie —
+// which a cross-site page never gets to send). The app asks with
+// `client: 'app'` and gets the session token in the answer instead of a
+// cookie, then sends it back as `Authorization: Bearer <token>`.
+import { isAppOrigin } from './appAccess.js';
+import { nameAllowed } from '../shared/nameFilter.js';
+import { championFor } from './champion.js';
 import {
   cleanUsername, usernameKey, passwordOk, cleanLang, hashPassword, verifyPassword, burnPasswordCheck,
   createUserSession, userCookie, clearedUserCookie, sessionUser, overLimit, bump, statsFor, STAT_GAMES,
@@ -15,13 +21,20 @@ const LOGIN_FAILS = { limit: 10, window: 15 * 60 };
 const SIGNUPS_PER_IP = { limit: 10, window: 60 * 60 };
 const IMPORT_MAX = 100000;
 
-function publicUser(user, stats) {
-  return { username: user.username, lang: user.lang, createdAt: user.created_at, canImport: !user.local_imported, stats };
+// `extra` carries the champion ladder and Pro (championFor).
+function publicUser(user, stats, extra = {}) {
+  return { username: user.username, lang: user.lang, createdAt: user.created_at, canImport: !user.local_imported, stats, ...extra };
 }
 
-async function signIn(env, user, secure) {
+async function userView(env, user) {
+  return publicUser(user, await statsFor(env, user.id), await championFor(env, user.id));
+}
+
+async function signIn(env, user, secure, forApp) {
   const token = await createUserSession(user.id, user.session_ver, env.SESSION_SECRET);
-  return json({ ok: true, user: publicUser(user, await statsFor(env, user.id)) }, 200, { 'Set-Cookie': userCookie(token, secure) });
+  const data = { ok: true, user: await userView(env, user) };
+  if (forApp) return json({ ...data, token });
+  return json(data, 200, { 'Set-Cookie': userCookie(token, secure) });
 }
 
 export async function handleAccount(request, env, url) {
@@ -30,17 +43,20 @@ export async function handleAccount(request, env, url) {
   const secure = url.protocol === 'https:';
   const ip = request.headers.get('CF-Connecting-IP') || 'local';
   if (!env.DB || !env.SESSION_SECRET) return json({ error: 'not-configured' }, 503);
-  if (method !== 'GET' && request.headers.get('Origin') !== url.origin) return json({ error: 'forbidden' }, 403);
+  const origin = request.headers.get('Origin');
+  if (method !== 'GET' && origin !== url.origin && !isAppOrigin(origin)) return json({ error: 'forbidden' }, 403);
   const body = method === 'POST' ? await request.json().catch(() => ({})) : {};
+  const forApp = body.client === 'app';
 
   if (path === '/me' && method === 'GET') {
     const user = await sessionUser(request, env);
-    return json({ user: user ? publicUser(user, await statsFor(env, user.id)) : null });
+    return json({ user: user ? await userView(env, user) : null });
   }
 
   if (path === '/signup' && method === 'POST') {
     const username = cleanUsername(body.username);
     if (!username) return json({ error: 'bad-username' }, 400);
+    if (!nameAllowed(username)) return json({ error: 'name-not-allowed' }, 400);
     if (!passwordOk(body.password)) return json({ error: 'bad-password' }, 400);
     if (await overLimit(env, `signup-ip:${ip}`, SIGNUPS_PER_IP.limit, SIGNUPS_PER_IP.window)) return json({ error: 'too-many' }, 429);
     const t = iso();
@@ -53,7 +69,7 @@ export async function handleAccount(request, env, url) {
       throw e;
     }
     await bump(env, `signup-ip:${ip}`, SIGNUPS_PER_IP.window);
-    return signIn(env, row, secure);
+    return signIn(env, row, secure, forApp);
   }
 
   if (path === '/login' && method === 'POST') {
@@ -68,7 +84,7 @@ export async function handleAccount(request, env, url) {
       if (key) await bump(env, `login:${key}`, LOGIN_FAILS.window);
       return json({ error: 'bad-login' }, 401);
     }
-    return signIn(env, user, secure);
+    return signIn(env, user, secure, forApp);
   }
 
   if (path === '/logout' && method === 'POST') return json({ ok: true }, 200, { 'Set-Cookie': clearedUserCookie(secure) });
@@ -82,7 +98,7 @@ export async function handleAccount(request, env, url) {
     if (!(await verifyPassword(String(body.current || ''), user.password_hash))) return json({ error: 'bad-current' }, 401);
     await env.DB.prepare('UPDATE users SET password_hash = ?, session_ver = session_ver + 1, updated_at = ? WHERE id = ?')
       .bind(await hashPassword(body.password), iso(), user.id).run();
-    return signIn(env, { ...user, session_ver: user.session_ver + 1 }, secure);
+    return signIn(env, { ...user, session_ver: user.session_ver + 1 }, secure, forApp);
   }
 
   // One-time: add the win/draw/loss counts this browser kept before signing up.
@@ -100,13 +116,15 @@ export async function handleAccount(request, env, url) {
       ).bind(user.id, game, n(s.wins), n(s.draws), n(s.losses), t));
     }
     await env.DB.batch(stmts);
-    return json({ ok: true, user: publicUser({ ...user, local_imported: 1 }, await statsFor(env, user.id)) });
+    return json({ ok: true, user: await userView(env, { ...user, local_imported: 1 }) });
   }
 
   if (path === '/delete' && method === 'POST') {
     if (!(await verifyPassword(String(body.password || ''), user.password_hash))) return json({ error: 'bad-current' }, 401);
     await env.DB.batch([
       env.DB.prepare('DELETE FROM user_stats WHERE user_id = ?').bind(user.id),
+      env.DB.prepare('DELETE FROM champion_wins WHERE user_id = ?').bind(user.id),
+      env.DB.prepare('DELETE FROM user_pro WHERE user_id = ?').bind(user.id),
       env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
     ]);
     return json({ ok: true }, 200, { 'Set-Cookie': clearedUserCookie(secure) });
