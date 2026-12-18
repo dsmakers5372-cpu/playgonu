@@ -165,7 +165,7 @@ const STRINGS = {
 // `onMatched({ roomClient, color, name, engineState, gameType, ruleset })`
 // once two players are connected — from that point on, the caller owns the
 // actual board UI.
-export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatched, onState, onOpponentLeft, onDisconnect, onChat, onChatMode, onRematchRequested, onRematchStart }) {
+export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatched, onState, onOpponentLeft, onDisconnect, onChat, onChatMode, onRematchRequested, onRematchStart, onReconnecting, onResumed, onSeatLost, onOpponentAway, onOpponentBack }) {
   const t = STRINGS[lang] || STRINGS.en;
   root.innerHTML = '';
 
@@ -480,6 +480,26 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
         onDisconnect() {
           onDisconnect?.();
         },
+        // A seated player's connection dropped mid-game; the client is
+        // retrying with its seat key (90-second grace on the server).
+        onReconnecting() {
+          onReconnecting?.();
+        },
+        onResumed(msg) {
+          if (msg.room?.chatMode) chatMode = msg.room.chatMode;
+          onResumed?.(msg);
+          onState?.(msg.engineState, msg.status);
+        },
+        // Back too late: the game ended as our loss and the seat is gone.
+        onSeatLost() {
+          onSeatLost?.();
+        },
+        onOpponentAway(msg) {
+          onOpponentAway?.(msg);
+        },
+        onOpponentBack(msg) {
+          onOpponentBack?.(msg);
+        },
         onChat(msg) {
           onChat?.(msg);
         },
@@ -542,6 +562,24 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
     startPolling();
   }
 
+  function startQuickBot() {
+    const name = requireName();
+    if (name) {
+      fetch(apiUrl(`/api/lobby?game=${encodeURIComponent(gameType)}`))
+        .then((res) => res.json())
+        .then((rooms) => {
+          const virtual = rooms.filter((r) => r.isVirtual && r.status === 'waiting');
+          if (virtual.length === 0) { refreshLobby(); pollTimer = setInterval(refreshLobby, LOBBY_POLL_MS); return; }
+          const pick = virtual[Math.floor(Math.random() * virtual.length)];
+          startAsGuest(`${pick.roomId}-${generateRoomId()}`);
+        })
+        .catch(() => { refreshLobby(); pollTimer = setInterval(refreshLobby, LOBBY_POLL_MS); });
+    } else {
+      refreshLobby();
+      pollTimer = setInterval(refreshLobby, LOBBY_POLL_MS);
+    }
+  }
+
   createPrivateBtn.addEventListener('click', () => startAsHost(false));
   createPublicBtn.addEventListener('click', () => startAsHost(true));
 
@@ -566,25 +604,23 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
     // randomly picked virtual opponent) rather than making the player
     // re-click through the lobby for a match that has no real human to wait
     // on anyway.
-    const name = requireName();
-    if (name) {
-      fetch(apiUrl(`/api/lobby?game=${encodeURIComponent(gameType)}`))
-        .then((res) => res.json())
-        .then((rooms) => {
-          const virtual = rooms.filter((r) => r.isVirtual && r.status === 'waiting');
-          if (virtual.length === 0) { refreshLobby(); pollTimer = setInterval(refreshLobby, LOBBY_POLL_MS); return; }
-          const pick = virtual[Math.floor(Math.random() * virtual.length)];
-          startAsGuest(`${pick.roomId}-${generateRoomId()}`);
-        })
-        .catch(() => { refreshLobby(); pollTimer = setInterval(refreshLobby, LOBBY_POLL_MS); });
-    } else {
-      refreshLobby();
-      pollTimer = setInterval(refreshLobby, LOBBY_POLL_MS);
-    }
+    startQuickBot();
   } else {
     refreshLobby();
     pollTimer = setInterval(refreshLobby, LOBBY_POLL_MS);
   }
 
-  return { stopPolling };
+  // The match screen hands control back here: after a game ended by a lost
+  // connection (with a notice), or "Play again" once the opponent is gone —
+  // straight into a fresh bot challenge after a bot match.
+  function exitToLobby(notice, { quickBot = false } = {}) {
+    stopPolling();
+    backToLobby(notice);
+    if (quickBot) {
+      stopPolling();
+      startQuickBot();
+    }
+  }
+
+  return { stopPolling, exitToLobby };
 }

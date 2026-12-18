@@ -39,6 +39,10 @@ const WATCH_LONG_THINK_EXTRA_MS = [3000, 5000];
 const WATCH_RESTART_MS = 6000;
 const WATCH_DIFFICULTY = 'hard';
 const LISTING_HEARTBEAT_MS = 60 * 1000; // keeps a public room's lobby entry from going stale (Lobby STALE_MS)
+// A player whose connection drops mid-game (a phone app sent to the
+// background, a network blip, a closed tab) keeps their seat this long. Back
+// in time, the game goes on; otherwise it counts as resigning.
+const AWAY_GRACE_MS = 90 * 1000;
 
 // Only gomoku (freestyle | renju) and cham (korean | western) have rule
 // variants; every other game keeps the legacy 'freestyle' placeholder.
@@ -103,11 +107,60 @@ export class GameRoom {
       return new Response(null, { status: 101, webSocket: client });
     }
     this.attach(server, uid, isApp);
-    await this.state.storage.setAlarm(Date.now() + ROOM_IDLE_LIMIT_MS);
+    await this.scheduleAlarm();
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  // One storage alarm serves both deadlines: the earliest away player's
+  // grace period, else the long idle limit that cleans up the room.
+  async scheduleAlarm() {
+    const away = (this.room?.players ?? []).filter((p) => p.awayUntil).map((p) => p.awayUntil);
+    await this.state.storage.setAlarm(away.length ? Math.min(...away) : Date.now() + ROOM_IDLE_LIMIT_MS);
+  }
+
+  // Saved to storage too: if this instance is evicted while a player is
+  // away (a game against a bot leaves no socket open), the alarm still
+  // records the forfeit on a fresh instance.
+  async saveAway() {
+    const playing = this.room?.status === 'playing';
+    const away = (playing ? this.room.players : []).filter((p) => p.awayUntil).map((p) => {
+      const results = [];
+      for (const q of this.room.players) {
+        const uid = this.accountOf?.[q.id];
+        if (uid) results.push({ uid, outcome: q.id === p.id ? 'loss' : 'win' });
+      }
+      return { id: p.id, deadline: p.awayUntil, results };
+    });
+    try {
+      if (away.length) await this.state.storage.put('away', { gameType: this.room.gameType, away });
+      else await this.state.storage.delete('away');
+    } catch { /* storage unavailable — the in-memory deadline still applies */ }
+    await this.scheduleAlarm();
+  }
+
   async alarm() {
+    const saved = await this.state.storage.get('away').catch(() => null);
+    if (saved?.away?.length) {
+      if (this.room) {
+        const now = Date.now();
+        for (const p of [...this.room.players]) {
+          if (p.awayUntil && p.awayUntil <= now + 500) this.expireAway(p.id);
+        }
+        await this.saveAway();
+        return;
+      }
+      // Evicted while a player was away: the room is gone, but the game
+      // still ends as their loss. Only the first to leave forfeits.
+      await this.state.storage.delete('away');
+      const first = [...saved.away].sort((a, b) => a.deadline - b.deadline)[0];
+      if (first.deadline > Date.now() + 500) {
+        await this.state.storage.put('away', saved);
+        await this.state.storage.setAlarm(first.deadline);
+        return;
+      }
+      for (const r of first.results) addResult(this.env, r.uid, saved.gameType, r.outcome).catch((err) => console.error('result not saved', err));
+      return;
+    }
     // No one reconnected in time — let this Durable Object instance go away.
     for (const [ws] of this.sockets) {
       try { ws.close(1000, 'room expired'); } catch { /* already gone */ }
@@ -121,7 +174,7 @@ export class GameRoom {
     if (uid) this.accountOf = { ...this.accountOf, [connId]: uid };
     if (isApp) (this.appConns ??= new Set()).add(connId);
     ws.addEventListener('message', (evt) => this.onMessage(ws, connId, evt));
-    ws.addEventListener('close', () => this.onClose(ws));
+    ws.addEventListener('close', (evt) => this.onClose(ws, evt?.reason));
     ws.addEventListener('error', () => this.onClose(ws));
   }
 
@@ -151,7 +204,7 @@ export class GameRoom {
     else if (msg.type === 'chat') this.handleChat(conn, msg);
     else if (msg.type === 'rematch') await this.handleRematch(ws, conn);
     else if (msg.type === 'resign') this.handleResign(conn);
-    else if (msg.type === 'leave') ws.close(1000, 'left');
+    else if (msg.type === 'leave') { conn.leaving = true; ws.close(1000, 'left'); }
   }
 
   async handleJoin(ws, connId, msg) {
@@ -160,6 +213,7 @@ export class GameRoom {
     const name = displayName(String(msg.name || 'Player').slice(0, 100));
     const roomId = String(msg.roomId || '').slice(0, 64);
     if (!roomId) return this.send(ws, { type: 'error', message: 'Missing room id' });
+    if (msg.seatKey) return this.resumeSeat(ws, connId, msg);
     // The app can't send the sign-in cookie, so its session token comes here.
     // Not awaited: seating must not wait on the database (a second join would
     // overtake this one); the account is only needed once the game ends.
@@ -226,7 +280,9 @@ export class GameRoom {
       ? (this.room.vsBot ? PLAYERS.A : PLAYERS.B)
       : opponent(this.room.players[0].color);
     this.noteAppJoin(connId);
-    this.room.players.push({ id: connId, name, color });
+    // The seat key lets this player take the seat back after a dropped connection.
+    const seatKey = crypto.randomUUID();
+    this.room.players.push({ id: connId, name, color, seatKey });
     this.sockets.set(ws, { id: connId, role: 'player', color, name });
 
     if (this.room.vsBot && this.room.players.length === 1) {
@@ -239,7 +295,7 @@ export class GameRoom {
     // the client could rely on instead — it'd be read after this 'joined'
     // message already triggered the match).
     const other = this.room.players.find((p) => p.id !== connId);
-    this.send(ws, { type: 'joined', role: 'player', color, room: this.publicRoomView(), engineState: this.room.engineState, opponentName: other ? other.name : null, vsBot: !!this.room.vsBot, yourName: name });
+    this.send(ws, { type: 'joined', role: 'player', color, room: this.publicRoomView(), engineState: this.room.engineState, opponentName: other ? other.name : null, vsBot: !!this.room.vsBot, yourName: name, seatKey });
     if (this.room.vsBot) {
       // The human is the only real socket in the room — send them the
       // "opponent joined" notice directly instead of broadcast-excluding
@@ -304,7 +360,7 @@ export class GameRoom {
     this.room.engineState = freshEngineState(this.room.gameType, this.room.ruleset);
     this.room.status = 'playing';
     this.room.resultsRecorded = false;
-    await this.state.storage.setAlarm(Date.now() + ROOM_IDLE_LIMIT_MS);
+    await this.scheduleAlarm();
     for (const [sock, c] of this.sockets) {
       this.send(sock, { type: 'rematch-start', color: c.role === 'player' ? c.color : null, engineState: this.room.engineState, status: this.room.status });
     }
@@ -526,21 +582,76 @@ export class GameRoom {
     }
   }
 
-  onClose(ws) {
+  onClose(ws, reason) {
     const conn = this.sockets.get(ws);
     this.sockets.delete(ws);
-    if (conn && this.room && conn.role === 'player') this.forfeitOnLeave(conn);
-    if (conn && this.accountOf) delete this.accountOf[conn.id];
-    if (conn) this.appConns?.delete(conn.id);
-    if (!conn || !this.room) return;
+    if (!conn) return;
+    // A dropped connection mid-game holds the seat for AWAY_GRACE_MS; the
+    // Leave button (reason 'left') gives it up at once.
+    if (this.room && conn.role === 'player' && !conn.leaving && reason !== 'left' && this.holdSeat(conn)) return;
+    this.releaseSeat(conn);
+  }
+
+  holdSeat(conn) {
+    if (this.room.status !== 'playing' || this.room.aiVsAi || this.room.players.length < MAX_PLAYERS) return false;
+    const player = this.room.players.find((p) => p.id === conn.id);
+    if (!player || player.isBot) return false;
+    player.awayUntil = Date.now() + AWAY_GRACE_MS;
+    this.broadcast({ type: 'opponent-away', seconds: AWAY_GRACE_MS / 1000 });
+    this.saveAway();
+    return true;
+  }
+
+  // The grace period ran out: the game ends as that player's resignation
+  // and the seat is given up.
+  expireAway(id) {
+    const player = this.room?.players.find((p) => p.id === id);
+    if (!player?.awayUntil) return;
+    delete player.awayUntil;
+    this.releaseSeat({ id, role: 'player' });
+  }
+
+  releaseSeat(conn) {
+    if (this.room && conn.role === 'player') this.forfeitOnLeave(conn);
+    if (this.accountOf) delete this.accountOf[conn.id];
+    this.appConns?.delete(conn.id);
+    if (!this.room) return;
     if (conn.role === 'player') {
       this.room.players = this.room.players.filter((p) => p.id !== conn.id);
       if (this.room.status !== 'finished') this.room.status = 'abandoned';
       this.broadcast({ type: 'opponent-left' });
       this.setLobbyListing(false);
+      this.saveAway();
     } else {
       this.room.spectatorCount = Math.max(0, this.room.spectatorCount - 1);
     }
+  }
+
+  // A player coming back with their seat key takes their seat again — after
+  // a dropped connection, or replacing a socket the phone left half-dead.
+  // Too late (the seat was given up, or the room is gone) → 'seat-gone'.
+  async resumeSeat(ws, connId, msg) {
+    const key = String(msg.seatKey);
+    const player = this.room?.players.find((p) => p.seatKey && p.seatKey === key);
+    if (!player) {
+      this.send(ws, { type: 'error', code: 'seat-gone', message: 'This game has ended' });
+      ws.close(1000, 'seat gone');
+      return;
+    }
+    for (const [sock, c] of this.sockets) {
+      if (c.id !== player.id) continue;
+      this.sockets.delete(sock); // so its close event does not count as leaving
+      try { sock.close(1000, 'replaced'); } catch { /* already gone */ }
+    }
+    const wasAway = !!player.awayUntil;
+    delete player.awayUntil;
+    if (this.appConns?.has(connId)) { this.appConns.add(player.id); this.noteAppJoin(player.id); }
+    this.sockets.set(ws, { id: player.id, role: 'player', color: player.color, name: player.name });
+    if (msg.token && !this.accountOf?.[player.id]) this.linkAccount(player.id, String(msg.token));
+    const other = this.room.players.find((p) => p.id !== player.id);
+    this.send(ws, { type: 'resumed', role: 'player', color: player.color, room: this.publicRoomView(), engineState: this.room.engineState, status: this.room.status, opponentName: other ? other.name : null, vsBot: !!this.room.vsBot, yourName: player.name, seatKey: key });
+    if (wasAway) this.broadcast({ type: 'opponent-back' }, ws);
+    await this.saveAway();
   }
 
   publicRoomView() {

@@ -36,7 +36,11 @@ const T = {
     oppLeft: 'Your opponent left the game.',
     oppLeftWin: 'Your opponent left — you win.',
     connLost: 'Connection lost',
-    connLostMsg: 'Your connection was lost, so this game ended (it counts as a loss). Start a new game to play again.',
+    connLostMsg: 'Connection lost — reconnecting… Come back within 90 seconds or the game counts as a loss.',
+    reconnected: 'Reconnected — the game goes on.',
+    awayForfeit: 'You were away for more than 90 seconds, so the game ended as a loss.',
+    oppAway: (s) => `Your opponent lost connection. If they are not back within ${s} seconds, you win.`,
+    oppBack: 'Your opponent is back.',
     waitTurn: (n) => `${n}'s turn`,
     yourTurn: 'Your turn',
     yourTurnFly: 'Your turn — you can fly to any empty point',
@@ -64,7 +68,11 @@ const T = {
     oppLeft: '상대방이 나갔습니다.',
     oppLeftWin: '상대방이 나갔습니다 — 기권승입니다.',
     connLost: '연결이 끊겼습니다',
-    connLostMsg: '연결이 끊겨 대국이 종료되었습니다(기권패로 기록). 새 대국을 시작해 주세요.',
+    connLostMsg: '연결이 끊겨 다시 연결하는 중… 90초 안에 돌아오지 않으면 기권패입니다.',
+    reconnected: '다시 연결되었습니다 — 대국을 이어갑니다.',
+    awayForfeit: '90초 안에 돌아오지 않아 기권패로 처리되었습니다.',
+    oppAway: (s) => `상대방 연결이 끊겼습니다. ${s}초 안에 돌아오지 않으면 기권승입니다.`,
+    oppBack: '상대방이 돌아왔습니다.',
     waitTurn: (n) => `${n} 차례`,
     yourTurn: '당신 차례',
     yourTurnFly: '당신 차례 — 빈 점 어디로든 날 수 있어요',
@@ -92,7 +100,11 @@ const T = {
     oppLeft: 'Tu rival abandonó la partida.',
     oppLeftWin: 'Tu rival abandonó — ganas tú.',
     connLost: 'Conexión perdida',
-    connLostMsg: 'Se perdió la conexión y la partida terminó (cuenta como derrota). Empieza una nueva partida para seguir jugando.',
+    connLostMsg: 'Conexión perdida — reconectando… Vuelve en 90 segundos o la partida cuenta como derrota.',
+    reconnected: 'Reconectado — la partida continúa.',
+    awayForfeit: 'Estuviste fuera más de 90 segundos, así que la partida terminó como derrota.',
+    oppAway: (s) => `Tu rival perdió la conexión. Si no vuelve en ${s} segundos, ganas tú.`,
+    oppBack: 'Tu rival ha vuelto.',
     waitTurn: (n) => `Turno de ${n}`,
     yourTurn: 'Tu turno',
     yourTurnFly: 'Tu turno — puedes volar a cualquier punto libre',
@@ -120,7 +132,11 @@ const T = {
     oppLeft: '相手が退出しました。',
     oppLeftWin: '相手が退出しました — あなたの勝ちです。',
     connLost: '接続が切れました',
-    connLostMsg: '接続が切れたため対局は終了しました（負けとして記録）。新しい対局を始めてください。',
+    connLostMsg: '接続が切れました — 再接続中… 90秒以内に戻らないと負けになります。',
+    reconnected: '再接続しました — 対局を続けます。',
+    awayForfeit: '90秒以内に戻らなかったため、負けとして終了しました。',
+    oppAway: (s) => `相手の接続が切れました。${s}秒以内に戻らなければあなたの勝ちです。`,
+    oppBack: '相手が戻りました。',
     waitTurn: (n) => `${n}の番`,
     yourTurn: 'あなたの番',
     yourTurnFly: 'あなたの番 — 空いている点ならどこへでも飛べます',
@@ -148,7 +164,11 @@ const T = {
     oppLeft: '对手已离开对局。',
     oppLeftWin: '对手已离开 — 你获胜。',
     connLost: '连接已断开',
-    connLostMsg: '连接断开，本局已结束（记为负）。请开始新的对局。',
+    connLostMsg: '连接已断开 — 正在重新连接… 90秒内未返回将记为负。',
+    reconnected: '已重新连接 — 对局继续。',
+    awayForfeit: '离开超过90秒，本局记为负。',
+    oppAway: (s) => `对手连接已断开。若 ${s} 秒内未返回，你获胜。`,
+    oppBack: '对手已回来。',
     waitTurn: (n) => `轮到${n}`,
     yourTurn: '轮到你了',
     yourTurnFly: '轮到你了 — 可飞到任意空位',
@@ -239,20 +259,10 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
         }
         return;
       }
-      // Opponent gone (or connection lost): fall back to a fresh match.
-      const url = new URL(location.href);
-      url.searchParams.delete('room');
-      url.searchParams.set('game', 'cham');
-      url.searchParams.set('ruleset', game && game.ruleset === 'western' ? 'western' : 'korean');
-      // A bot match can jump straight back into a fresh bot challenge
-      // instead of dropping the player back at the lobby screen — there's
-      // no real opponent to lose by skipping it.
-      if (wasVsBot) url.searchParams.set('autoBot', '1');
-      // Assigning an unchanged href is a no-op in some browsers (no history
-      // entry changes, so no reload happens) — force a real reload whenever
-      // the URL wouldn't actually change.
-      if (url.href === location.href) location.reload();
-      else location.href = url.href;
+      // Opponent gone: back to the online lobby — not a page reload, which
+      // in the app lands on the home screen — and straight into a fresh bot
+      // challenge after a bot match.
+      exitToLobby(null, { quickBot: wasVsBot });
     });
   }
   if (resultLeave) resultLeave.addEventListener('click', () => { location.href = 'index.html'; });
@@ -274,28 +284,48 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
   // background can hold a dead socket that still reads as open).
   const MOVE_ACK_MS = 8000;
 
-  // Our connection is gone: the server has already ended the game as our
-  // resignation, so say so, stop the clock and offer a fresh match.
+  let lobby = null;
+  let hiddenAt = 0;
+  // Our connection dropped mid-game, or may have (a move the server never
+  // answered): take the seat back on a fresh socket. The server holds it for
+  // 90 seconds; later than that the game ended as our loss (onSeatLost).
   function onConnectionLost() {
     clearTimeout(moveAckTimer);
+    if (!mounted || role !== 'player' || !roomClient?.hasSeat()) return;
+    roomClient.reconnect();
+  }
+  function showReconnecting() {
     if (connectionLost || !mounted || role !== 'player') return;
     connectionLost = true;
-    opponentGone = true; // no rematch in this room — Play again starts a fresh match
-    selected = null;
-    try { roomClient?.close(); } catch { /* already closed */ }
     if (game && !game.winner) {
-      panel?.stopTimer();
       if (turnLabel) turnLabel.textContent = t.connLost;
       panel?.setTurnCaption(t.connLost);
       panel?.addSystemMessage(t.connLostMsg);
-      if (resultTitle) resultTitle.textContent = t.connLost;
-      if (resultPlayAgain) resultPlayAgain.disabled = false;
-      resultBanner?.classList.add('is-visible');
-      renderBoard();
     }
   }
+  // Leave the match screen for the online lobby, with an optional notice.
+  function exitToLobby(notice, opts) {
+    clearTimeout(moveAckTimer);
+    try { roomClient?.close(); } catch { /* already closed */ }
+    roomClient = null;
+    mounted = false;
+    connectionLost = false;
+    opponentGone = false;
+    game = null;
+    selected = null;
+    panel?.stopTimer();
+    resultBanner?.classList.remove('is-visible');
+    if (resultPlayAgain) resultPlayAgain.disabled = false;
+    gameRoot.style.display = 'none';
+    lobbyRoot.style.display = '';
+    lobby?.exitToLobby(notice, opts);
+  }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && roomClient && !roomClient.isOpen()) onConnectionLost();
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+    if (!roomClient || !mounted || role !== 'player' || !game || game.winner) return;
+    // Back from the background: the socket may read as open yet be dead, so
+    // take the seat back on a fresh one.
+    if (!roomClient.isOpen() || Date.now() - hiddenAt > 3000) roomClient.reconnect();
   });
   function sendMove(from, to) {
     if (!roomClient.sendMove(from, to)) { onConnectionLost(); return; }
@@ -504,7 +534,7 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
     if (game) renderBoard();
   }
 
-  mountOnlineLobby(lobbyRoot, {
+  lobby = mountOnlineLobby(lobbyRoot, {
     lang,
     gameType: 'cham',
     ruleset,
@@ -600,8 +630,26 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
       renderBoard();
       renderToolbar();
     },
-    onDisconnect() {
-      onConnectionLost();
+    // Spectating or not seated yet: nothing to take back.
+    onDisconnect() {},
+    onReconnecting() {
+      showReconnecting();
+    },
+    onResumed(msg) {
+      const wasLost = connectionLost;
+      connectionLost = false;
+      if (msg.color) myColor = msg.color;
+      if (wasLost && game && !game.winner) panel?.addSystemMessage(t.reconnected);
+    },
+    // Back too late: the server already ended the game as our loss.
+    onSeatLost() {
+      exitToLobby(game && !game.winner ? t.awayForfeit : null);
+    },
+    onOpponentAway(msg) {
+      panel?.addSystemMessage(t.oppAway(msg.seconds));
+    },
+    onOpponentBack() {
+      panel?.addSystemMessage(t.oppBack);
     },
     onOpponentLeft() {
       opponentGone = true;
