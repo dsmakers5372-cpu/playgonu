@@ -84,10 +84,19 @@ const CRAWLER_UA = /bot|crawl|spider|slurp|yeti|daumoa|google|bing|yandex|baidu|
 // it ends up in every page's source — not a secret. The admin pages are
 // left out so the owner's own visits aren't counted.
 const ANALYTICS_SNIPPET = `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f440395a75e04d2b876879cca36ecb35"}'></script>`;
+// Google AdSense (the site's public publisher ID; ads.txt at the root lists
+// it too), in every page's <head> — except the admin and account pages and
+// the embeddable boards that run inside other people's sites.
+const ADSENSE_CLIENT = 'ca-pub-2192895932632050';
+const ADSENSE_HEAD = `<meta name="google-adsense-account" content="${ADSENSE_CLIENT}"><script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}" crossorigin="anonymous"></script>`;
+const NO_ADS = /^\/(account|embed)(\/|$)/;
+
 function withAnalytics(res, url) {
   if (url.pathname.startsWith('/admin') || url.pathname === `/${NAVER_VERIFY_FILE}`) return res;
   if (!(res.headers.get('Content-Type') || '').includes('text/html')) return res;
-  return new HTMLRewriter().on('body', { element(el) { el.append(ANALYTICS_SNIPPET, { html: true }); } }).transform(res);
+  const rewriter = new HTMLRewriter().on('body', { element(el) { el.append(ANALYTICS_SNIPPET, { html: true }); } });
+  if (!NO_ADS.test(url.pathname)) rewriter.on('head', { element(el) { el.append(ADSENSE_HEAD, { html: true }); } });
+  return rewriter.transform(res);
 }
 
 export default {

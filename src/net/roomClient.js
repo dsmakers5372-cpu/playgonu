@@ -40,8 +40,15 @@ export function connectToRoom({ roomId, name, title, isPublic, allowSpectators =
   ws.addEventListener('error', () => handlers.onError?.({ message: 'Connection error' }));
 
   return {
+    // False when the socket is no longer open (e.g. the phone dropped it
+    // while the app sat in the background) — the move was not sent.
     sendMove(from, to) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'move', from, to }));
+      if (ws.readyState !== WebSocket.OPEN) return false;
+      ws.send(JSON.stringify({ type: 'move', from, to }));
+      return true;
+    },
+    isOpen() {
+      return ws.readyState === WebSocket.OPEN;
     },
     sendChat(text) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'chat', text }));

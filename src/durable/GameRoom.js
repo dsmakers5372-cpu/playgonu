@@ -311,6 +311,21 @@ export class GameRoom {
     if (this.room.vsBot) await this.triggerBotMoves();
   }
 
+  // Leaving mid-game — closing the page, or a phone dropping the connection
+  // of a backgrounded app — counts as resigning: the player who stayed gets
+  // the win (on both accounts) instead of an unrecorded, abandoned game.
+  // Runs before the leaver's seat and account link are removed.
+  forfeitOnLeave(conn) {
+    if (this.room.status !== 'playing' || this.room.aiVsAi) return;
+    const leaver = this.room.players.find((p) => p.id === conn.id);
+    if (!leaver || this.room.players.length < MAX_PLAYERS) return;
+    const { opponent } = ENGINES[this.room.gameType];
+    this.room.engineState = { ...this.room.engineState, winner: opponent(leaver.color), resignedBy: leaver.color, leftBy: leaver.color };
+    this.room.status = 'finished';
+    this.broadcast({ type: 'state', engineState: this.room.engineState, status: this.room.status });
+    this.recordResults();
+  }
+
   // A player gives up: the opponent wins at once, and it counts in the
   // saved records like any other win or loss.
   handleResign(conn) {
@@ -514,6 +529,7 @@ export class GameRoom {
   onClose(ws) {
     const conn = this.sockets.get(ws);
     this.sockets.delete(ws);
+    if (conn && this.room && conn.role === 'player') this.forfeitOnLeave(conn);
     if (conn && this.accountOf) delete this.accountOf[conn.id];
     if (conn) this.appConns?.delete(conn.id);
     if (!conn || !this.room) return;

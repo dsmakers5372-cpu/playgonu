@@ -37,6 +37,9 @@ const T = {
     ruleName: { freestyle: 'Freestyle', renju: 'Standard (Renju)' },
     youAre: (c) => `You are ${PLAYER_NAME.en[c]}`,
     oppLeft: 'Your opponent left the game.',
+    oppLeftWin: 'Your opponent left — you win.',
+    connLost: 'Connection lost',
+    connLostMsg: 'Your connection was lost, so this game ended (it counts as a loss). Start a new game to play again.',
     waitTurn: (n) => `${n}'s turn`,
     yourTurn: 'Your turn',
     spectating: 'Spectating',
@@ -61,6 +64,9 @@ const T = {
     ruleName: { freestyle: '자유룰', renju: '표준(렌주룰)' },
     youAre: (c) => `당신은 ${PLAYER_NAME.ko[c]}입니다`,
     oppLeft: '상대방이 나갔습니다.',
+    oppLeftWin: '상대방이 나갔습니다 — 기권승입니다.',
+    connLost: '연결이 끊겼습니다',
+    connLostMsg: '연결이 끊겨 대국이 종료되었습니다(기권패로 기록). 새 대국을 시작해 주세요.',
     waitTurn: (n) => `${n} 차례`,
     yourTurn: '당신 차례',
     spectating: '관전 중',
@@ -85,6 +91,9 @@ const T = {
     ruleName: { freestyle: 'Estilo libre', renju: 'Estándar (Renju)' },
     youAre: (c) => `Juegas con ${PLAYER_NAME.es[c]}`,
     oppLeft: 'Tu rival abandonó la partida.',
+    oppLeftWin: 'Tu rival abandonó — ganas tú.',
+    connLost: 'Conexión perdida',
+    connLostMsg: 'Se perdió la conexión y la partida terminó (cuenta como derrota). Empieza una nueva partida para seguir jugando.',
     waitTurn: (n) => `Turno de ${n}`,
     yourTurn: 'Tu turno',
     spectating: 'Observando',
@@ -109,6 +118,9 @@ const T = {
     ruleName: { freestyle: '自由ルール', renju: '標準（連珠）' },
     youAre: (c) => `あなたは${PLAYER_NAME.ja[c]}です`,
     oppLeft: '相手が退出しました。',
+    oppLeftWin: '相手が退出しました — あなたの勝ちです。',
+    connLost: '接続が切れました',
+    connLostMsg: '接続が切れたため対局は終了しました（負けとして記録）。新しい対局を始めてください。',
     waitTurn: (n) => `${n}の番`,
     yourTurn: 'あなたの番',
     spectating: '観戦中',
@@ -133,6 +145,9 @@ const T = {
     ruleName: { freestyle: '自由规则', renju: '标准（连珠）' },
     youAre: (c) => `你是${PLAYER_NAME.zh[c]}`,
     oppLeft: '对手已离开对局。',
+    oppLeftWin: '对手已离开 — 你获胜。',
+    connLost: '连接已断开',
+    connLostMsg: '连接断开，本局已结束（记为负）。请开始新的对局。',
     waitTurn: (n) => `轮到${n}`,
     yourTurn: '轮到你了',
     spectating: '观战中',
@@ -237,6 +252,36 @@ export function mountOnlineGomokuGame(root, { lang = 'en', ruleset = RULESETS.FR
   let resultRecorded = false;
   let wasVsBot = false;
   let opponentGone = false;
+  let connectionLost = false;
+  let moveAckTimer = null;
+  // A sent move is answered with a 'state' at once; no answer this long
+  // means the socket died without telling us (a phone app resumed from the
+  // background can hold a dead socket that still reads as open).
+  const MOVE_ACK_MS = 8000;
+
+  // Our connection is gone: the server has already ended the game as our
+  // resignation, so say so, stop the clock and offer a fresh match.
+  function onConnectionLost() {
+    clearTimeout(moveAckTimer);
+    if (connectionLost || !mounted || role !== 'player') return;
+    connectionLost = true;
+    opponentGone = true; // no rematch in this room — Play again starts a fresh match
+    previewIndex = null;
+    try { roomClient?.close(); } catch { /* already closed */ }
+    if (game && !game.winner) {
+      panel?.stopTimer();
+      if (turnLabel) turnLabel.textContent = t.connLost;
+      panel?.setTurnCaption(t.connLost);
+      panel?.addSystemMessage(t.connLostMsg);
+      if (resultTitle) resultTitle.textContent = t.connLost;
+      if (resultPlayAgain) resultPlayAgain.disabled = false;
+      resultBanner?.classList.add('is-visible');
+      renderBoard();
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && roomClient && !roomClient.isOpen()) onConnectionLost();
+  });
 
   // Spectators have no color of their own, so the label names both sides.
   function showPlayers(players) {
@@ -256,7 +301,7 @@ export function mountOnlineGomokuGame(root, { lang = 'en', ruleset = RULESETS.FR
   svg.addEventListener('pointerdown', (e) => { lastPointerType = e.pointerType || 'mouse'; });
 
   function isMyTurn() {
-    return role === 'player' && game && game.turn === myColor && !game.winner;
+    return role === 'player' && !connectionLost && game && game.turn === myColor && !game.winner;
   }
 
   function renderBoard() {
@@ -374,7 +419,9 @@ export function mountOnlineGomokuGame(root, { lang = 'en', ruleset = RULESETS.FR
       return;
     }
     previewIndex = null;
-    roomClient.sendMove(null, index);
+    if (!roomClient.sendMove(null, index)) { onConnectionLost(); return; }
+    clearTimeout(moveAckTimer);
+    moveAckTimer = setTimeout(onConnectionLost, MOVE_ACK_MS);
   }
 
   function applyTheme(key) {
@@ -424,6 +471,7 @@ export function mountOnlineGomokuGame(root, { lang = 'en', ruleset = RULESETS.FR
       onMatchStart?.();
     },
     onState(engineState) {
+      clearTimeout(moveAckTimer);
       const prevCount = game ? game.cells.filter(Boolean).length : 0;
       const wasWinner = game ? game.winner : null;
       const prevLastMove = game ? game.lastMove : null;
@@ -447,7 +495,8 @@ export function mountOnlineGomokuGame(root, { lang = 'en', ruleset = RULESETS.FR
         else if (game.winner === myColor) { outcome = 'win'; sysMsg = t.youWin; title = t.resultWinTitle; }
         else { outcome = 'loss'; sysMsg = t.youLose; title = t.resultLoseTitle; }
         panel?.recordResult(outcome);
-        if (game.resignedBy) panel?.noteResign(game.resignedBy === myColor);
+        if (game.leftBy && game.leftBy !== myColor) panel?.addSystemMessage(t.oppLeftWin);
+        else if (game.resignedBy) panel?.noteResign(game.resignedBy === myColor);
         else panel?.addSystemMessage(sysMsg);
         if (resultTitle) resultTitle.textContent = title;
         resultBanner?.classList.add('is-visible');
@@ -479,13 +528,17 @@ export function mountOnlineGomokuGame(root, { lang = 'en', ruleset = RULESETS.FR
       renderBoard();
       renderToolbar();
     },
+    onDisconnect() {
+      onConnectionLost();
+    },
     onOpponentLeft() {
       opponentGone = true;
       if (resultPlayAgain) resultPlayAgain.disabled = false;
       if (turnLabel) turnLabel.textContent = t.oppLeft;
       if (panel) {
         panel.stopTimer();
-        panel.addSystemMessage(t.oppLeft);
+        // A mid-game leave already said "you win" with the final state.
+        if (!game?.leftBy) panel.addSystemMessage(t.oppLeft);
       }
     },
   });

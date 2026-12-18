@@ -34,6 +34,9 @@ const T = {
   en: {
     youAre: (c) => `You are ${PLAYER_NAME.en[c]}`,
     oppLeft: 'Your opponent left the game.',
+    oppLeftWin: 'Your opponent left — you win.',
+    connLost: 'Connection lost',
+    connLostMsg: 'Your connection was lost, so this game ended (it counts as a loss). Start a new game to play again.',
     waitTurn: (n) => `${n}'s turn`,
     yourTurn: 'Your turn',
     yourTurnFly: 'Your turn — you can fly to any empty point',
@@ -59,6 +62,9 @@ const T = {
   ko: {
     youAre: (c) => `당신은 ${PLAYER_NAME.ko[c]}입니다`,
     oppLeft: '상대방이 나갔습니다.',
+    oppLeftWin: '상대방이 나갔습니다 — 기권승입니다.',
+    connLost: '연결이 끊겼습니다',
+    connLostMsg: '연결이 끊겨 대국이 종료되었습니다(기권패로 기록). 새 대국을 시작해 주세요.',
     waitTurn: (n) => `${n} 차례`,
     yourTurn: '당신 차례',
     yourTurnFly: '당신 차례 — 빈 점 어디로든 날 수 있어요',
@@ -84,6 +90,9 @@ const T = {
   es: {
     youAre: (c) => `Eres ${PLAYER_NAME.es[c]}`,
     oppLeft: 'Tu rival abandonó la partida.',
+    oppLeftWin: 'Tu rival abandonó — ganas tú.',
+    connLost: 'Conexión perdida',
+    connLostMsg: 'Se perdió la conexión y la partida terminó (cuenta como derrota). Empieza una nueva partida para seguir jugando.',
     waitTurn: (n) => `Turno de ${n}`,
     yourTurn: 'Tu turno',
     yourTurnFly: 'Tu turno — puedes volar a cualquier punto libre',
@@ -109,6 +118,9 @@ const T = {
   ja: {
     youAre: (c) => `あなたは${PLAYER_NAME.ja[c]}です`,
     oppLeft: '相手が退出しました。',
+    oppLeftWin: '相手が退出しました — あなたの勝ちです。',
+    connLost: '接続が切れました',
+    connLostMsg: '接続が切れたため対局は終了しました（負けとして記録）。新しい対局を始めてください。',
     waitTurn: (n) => `${n}の番`,
     yourTurn: 'あなたの番',
     yourTurnFly: 'あなたの番 — 空いている点ならどこへでも飛べます',
@@ -134,6 +146,9 @@ const T = {
   zh: {
     youAre: (c) => `你是${PLAYER_NAME.zh[c]}`,
     oppLeft: '对手已离开对局。',
+    oppLeftWin: '对手已离开 — 你获胜。',
+    connLost: '连接已断开',
+    connLostMsg: '连接断开，本局已结束（记为负）。请开始新的对局。',
     waitTurn: (n) => `轮到${n}`,
     yourTurn: '轮到你了',
     yourTurnFly: '轮到你了 — 可飞到任意空位',
@@ -252,6 +267,41 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
   let resultRecorded = false;
   let wasVsBot = false;
   let opponentGone = false;
+  let connectionLost = false;
+  let moveAckTimer = null;
+  // A sent move is answered with a 'state' at once; no answer this long
+  // means the socket died without telling us (a phone app resumed from the
+  // background can hold a dead socket that still reads as open).
+  const MOVE_ACK_MS = 8000;
+
+  // Our connection is gone: the server has already ended the game as our
+  // resignation, so say so, stop the clock and offer a fresh match.
+  function onConnectionLost() {
+    clearTimeout(moveAckTimer);
+    if (connectionLost || !mounted || role !== 'player') return;
+    connectionLost = true;
+    opponentGone = true; // no rematch in this room — Play again starts a fresh match
+    selected = null;
+    try { roomClient?.close(); } catch { /* already closed */ }
+    if (game && !game.winner) {
+      panel?.stopTimer();
+      if (turnLabel) turnLabel.textContent = t.connLost;
+      panel?.setTurnCaption(t.connLost);
+      panel?.addSystemMessage(t.connLostMsg);
+      if (resultTitle) resultTitle.textContent = t.connLost;
+      if (resultPlayAgain) resultPlayAgain.disabled = false;
+      resultBanner?.classList.add('is-visible');
+      renderBoard();
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && roomClient && !roomClient.isOpen()) onConnectionLost();
+  });
+  function sendMove(from, to) {
+    if (!roomClient.sendMove(from, to)) { onConnectionLost(); return; }
+    clearTimeout(moveAckTimer);
+    moveAckTimer = setTimeout(onConnectionLost, MOVE_ACK_MS);
+  }
 
   // Spectators have no color of their own, so the label names both sides.
   function showPlayers(players) {
@@ -305,7 +355,7 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
   }
 
   function isMyTurn() {
-    return role === 'player' && game && game.turn === myColor && !game.winner;
+    return role === 'player' && !connectionLost && game && game.turn === myColor && !game.winner;
   }
 
   function currentTargets() {
@@ -427,11 +477,11 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
   function handlePointClick(index) {
     if (!isMyTurn()) return;
     if (game.pendingCapture) {
-      if (legalCaptures(game).includes(index)) { roomClient.sendMove(null, index); selected = null; }
+      if (legalCaptures(game).includes(index)) { selected = null; sendMove(null, index); }
       return;
     }
     if (game.phase === 'placing') {
-      if (legalPlacements(game).includes(index)) roomClient.sendMove(null, index);
+      if (legalPlacements(game).includes(index)) sendMove(null, index);
       return;
     }
     const piece = game.pieces[index];
@@ -440,7 +490,7 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
       return;
     }
     if (index === selected) { selected = null; renderBoard(); return; }
-    if (legalMovesFrom(game, selected).includes(index)) { roomClient.sendMove(selected, index); selected = null; return; }
+    if (legalMovesFrom(game, selected).includes(index)) { const from = selected; selected = null; sendMove(from, index); return; }
     selected = piece === myColor ? index : null;
     renderBoard();
   }
@@ -492,6 +542,7 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
       onMatchStart?.();
     },
     onState(engineState, status) {
+      clearTimeout(moveAckTimer);
       const prevPieces = game ? game.pieces : null;
       const prevCount = game ? game.pieces.filter(Boolean).length : 0;
       const wasWinner = game ? game.winner : null;
@@ -512,7 +563,8 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
         const draw = game.winner === 'draw';
         const won = game.winner === myColor;
         panel?.recordResult(draw ? 'draw' : won ? 'win' : 'loss');
-        if (game.resignedBy) panel?.noteResign(game.resignedBy === myColor);
+        if (game.leftBy && game.leftBy !== myColor) panel?.addSystemMessage(t.oppLeftWin);
+        else if (game.resignedBy) panel?.noteResign(game.resignedBy === myColor);
         else panel?.addSystemMessage(draw ? t.resultDrawTitle : won ? t.youWin : t.youLose);
         if (resultTitle) resultTitle.textContent = draw ? t.resultDrawTitle : won ? t.resultWinTitle : t.resultLoseTitle;
         resultBanner?.classList.add('is-visible');
@@ -548,13 +600,17 @@ export function mountOnlineChamGame(root, { lang = 'en', ruleset = 'korean', onM
       renderBoard();
       renderToolbar();
     },
+    onDisconnect() {
+      onConnectionLost();
+    },
     onOpponentLeft() {
       opponentGone = true;
       if (resultPlayAgain) resultPlayAgain.disabled = false;
       if (turnLabel) turnLabel.textContent = t.oppLeft;
       if (panel) {
         panel.stopTimer();
-        panel.addSystemMessage(t.oppLeft);
+        // A mid-game leave already said "you win" with the final state.
+        if (!game?.leftBy) panel.addSystemMessage(t.oppLeft);
       }
     },
   });

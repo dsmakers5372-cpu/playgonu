@@ -165,7 +165,7 @@ const STRINGS = {
 // `onMatched({ roomClient, color, name, engineState, gameType, ruleset })`
 // once two players are connected — from that point on, the caller owns the
 // actual board UI.
-export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatched, onState, onOpponentLeft, onChat, onChatMode, onRematchRequested, onRematchStart }) {
+export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatched, onState, onOpponentLeft, onDisconnect, onChat, onChatMode, onRematchRequested, onRematchStart }) {
   const t = STRINGS[lang] || STRINGS.en;
   root.innerHTML = '';
 
@@ -474,6 +474,11 @@ export function mountOnlineLobby(root, { lang = 'en', gameType, ruleset, onMatch
         },
         onOpponentLeft() {
           onOpponentLeft?.();
+        },
+        // Our own connection closed without us closing it (network drop, or
+        // the phone suspending a backgrounded app).
+        onDisconnect() {
+          onDisconnect?.();
         },
         onChat(msg) {
           onChat?.(msg);
